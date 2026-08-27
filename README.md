@@ -60,6 +60,7 @@ Verify with: `ffmpeg -version`
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+pip install -e packages/core    # the v2d_core pipeline library (used by main.py)
 ```
 
 > **GPU (optional, for faster local transcription):** if you have an NVIDIA GPU
@@ -110,9 +111,11 @@ transcription). Delete the relevant subfolder/file under `output/<video_name>/`
 to force that stage to redo.
 
 3. Find your results in `output/<video_name>/`:
-   - `frames_raw/` — every extracted frame, before dedup
+   - `notes.json` — the structured document (title, summary, key points, transcript,
+     sections, groups). Source of truth; the Word/PowerPoint files are rendered from it.
+   - `frames_raw/` — every extracted frame, before dedup (omitted if `keep_raw_frames: false`)
    - `frames_deduped/` — the frames actually used in the output documents
-   - `transcript/` — `.json`, `.txt`, `.srt` transcript files, plus `_summary.json`
+   - `transcript/` — `transcript.json` / `.txt` / `.srt` (+ `segments.raw.json`, used for resume)
    - `video_report.docx` — Word doc with summary, key points, frames + transcript
    - `video_report.pptx` — matching PowerPoint deck
 
@@ -256,20 +259,12 @@ video2doc/
 ├── .streamlit/config.toml     # raises upload limit to ~2GB
 ├── requirements.txt
 ├── app.py                     # Streamlit UI (Run -> Review/Edit -> Export)
-├── main.py                    # CLI pipeline (single video, batch folder, resume)
+├── main.py                    # CLI: reads config.yaml, drives v2d_core (single, batch, resume)
 ├── input_transcripts/         # drop bring-your-own transcript files here (CLI mode)
-├── src/
-│   ├── downloader.py          # YouTube / local / gdrive / zoho input resolution
-│   ├── frame_extractor.py     # ffmpeg + PySceneDetect frame extraction
-│   ├── dedup.py                # perceptual-hash + blur/blank filtering, sharpness tie-break
-│   ├── transcriber.py         # faster-whisper (local) / OpenAI Whisper (API)
-│   ├── transcript_parser.py   # parses external .srt/.vtt/.json/.txt transcripts
-│   ├── text_utils.py          # merges choppy segments into sentences
-│   ├── summarizer.py          # local TextRank / OpenAI summary + key points
-│   ├── semantic_chunker.py    # groups frames into topically coherent sections
-│   ├── audio_clipper.py       # cuts per-section audio note clips
-│   ├── docx_builder.py        # assembles the Word document (per-frame or chunked)
-│   ├── pptx_builder.py        # assembles the PowerPoint deck (per-frame or chunked)
-│   └── utils.py               # timestamp helpers, logging, audio-file detection
+├── packages/core/             # v2d_core — the pipeline library (see packages/core/README.md)
+│   └── src/v2d_core/          #   source · video · vision · audio · transcribe · sections
+│                              #   summarize · render/ · types (Notes) · config · pipeline
+├── src/                       # legacy pipeline modules — being retired in favour of v2d_core;
+│                              #   still used by app.py until the UI is migrated
 └── output/                    # generated per-run (git-ignored)
 ```

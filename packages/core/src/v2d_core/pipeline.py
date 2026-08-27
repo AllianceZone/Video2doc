@@ -268,9 +268,10 @@ def notes_to_render_groups(notes: Notes, frames_dir: Path,
     return groups
 
 
-def render_documents(notes: Notes, ctx: RunContext, *, docx_path: Optional[Path] = None,
-                     pptx_path: Optional[Path] = None) -> dict[str, Path]:
-    """Render Word + PowerPoint for ``notes``, picking the right layout:
+def render_documents(notes: Notes, ctx: RunContext, *, formats: "tuple[str, ...]" = ("docx", "pptx"),
+                     docx_path: Optional[Path] = None, pptx_path: Optional[Path] = None,
+                     ) -> dict[str, Path]:
+    """Render the requested ``formats`` for ``notes``, picking the right layout:
     audio-only -> transcript report; sections present -> 4-part report;
     otherwise -> one entry per frame."""
     from .render import (
@@ -286,19 +287,29 @@ def render_documents(notes: Notes, ctx: RunContext, *, docx_path: Optional[Path]
     pptx_path = pptx_path or ctx.project_dir / "video_report.pptx"
     segments = [s.to_dict() for s in notes.transcript]
     iw = ctx.config.render.image_width_inches
+    want_docx, want_pptx = "docx" in formats, "pptx" in formats
     out: dict[str, Path] = {}
 
     if notes.audio_only:
-        build_audio_docx(segments, notes.title, docx_path, notes.summary, notes.key_points)
-        build_audio_pptx(segments, notes.title, pptx_path, notes.summary, notes.key_points)
+        if want_docx:
+            build_audio_docx(segments, notes.title, docx_path, notes.summary, notes.key_points)
+        if want_pptx:
+            build_audio_pptx(segments, notes.title, pptx_path, notes.summary, notes.key_points)
     elif notes.groups:
         groups = notes_to_render_groups(notes, ctx.frames_dir, ctx.audio_notes_dir)
-        build_sections_docx(groups, notes.title, docx_path, notes.summary, notes.key_points, iw)
-        build_sections_pptx(groups, notes.title, pptx_path, notes.summary, notes.key_points)
+        if want_docx:
+            build_sections_docx(groups, notes.title, docx_path, notes.summary, notes.key_points, iw)
+        if want_pptx:
+            build_sections_pptx(groups, notes.title, pptx_path, notes.summary, notes.key_points)
     else:
         frames = sorted(ctx.frames_dir.glob("frame_*"))
-        build_frames_docx(frames, segments, notes.title, docx_path, iw, notes.summary, notes.key_points)
-        build_frames_pptx(frames, segments, notes.title, pptx_path, notes.summary, notes.key_points)
+        if want_docx:
+            build_frames_docx(frames, segments, notes.title, docx_path, iw, notes.summary, notes.key_points)
+        if want_pptx:
+            build_frames_pptx(frames, segments, notes.title, pptx_path, notes.summary, notes.key_points)
 
-    out["docx"], out["pptx"] = docx_path, pptx_path
+    if want_docx:
+        out["docx"] = docx_path
+    if want_pptx:
+        out["pptx"] = pptx_path
     return out
