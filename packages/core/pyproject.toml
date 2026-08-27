@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "v2d-core"
+version = "0.1.0"
+description = "video2doc pipeline core: video/audio -> deduped frames + transcript + semantic sections + summaries + Word/PowerPoint. Framework-free."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+# The single source of truth for the pipeline. No web framework, no ORM, no
+# storage SDK -- callers (CLI, local server, future hosted worker) depend on
+# this; this depends on nothing of theirs.
+dependencies = [
+    "PyYAML>=6.0",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    # source resolution
+    "yt-dlp>=2024.8.6",
+    "gdown>=5.2.0",
+    "requests>=2.31",
+    # frames / image processing
+    "opencv-python-headless>=4.9.0.80",
+    "Pillow>=10.3.0",
+    "scenedetect>=0.6.4",
+    "imagehash>=4.3.1",
+    "numpy>=1.26",
+    # transcription (CTranslate2 -- no PyTorch)
+    "faster-whisper>=1.0.3",
+    "openai>=1.35.0",
+    # summarization (local extractive fallback)
+    "scikit-learn>=1.4.0",
+    "networkx>=3.2",
+    # document rendering
+    "python-docx>=1.1.2",
+    "python-pptx>=1.0.2",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.2.0",
+]
+# ffmpeg/ffprobe still expected on PATH; `pip install v2d-core[bundled-ffmpeg]`
+# adds a static binary fallback used when the system one is missing.
+bundled-ffmpeg = [
+    "imageio-ffmpeg>=0.5.1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/v2d_core"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

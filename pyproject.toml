@@ -1,0 +1,11 @@
+# Workspace root. Not an installable package itself -- it groups the members
+# under packages/ and apps/ so `uv sync` resolves them against one lockfile.
+#
+# `uv` is the eventual toolchain; until it's adopted, install a member directly,
+# e.g. `pip install -e packages/core`.
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/*"]
+
+[tool.uv.sources]
+v2d-core = { workspace = true }
