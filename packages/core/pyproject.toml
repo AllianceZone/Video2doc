@@ -16,7 +16,6 @@ license = { text = "MIT" }
 dependencies = [
     "PyYAML>=6.0",
     "pydantic>=2.7",
-    "pydantic-settings>=2.3",
     # source resolution
     "yt-dlp>=2024.8.6",
     "gdown>=5.2.0",
