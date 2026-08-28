@@ -12,9 +12,10 @@ from celery_app import celery_app
 from config import get_settings
 from models.transcript import Frame
 from models.video import Video, VideoStatus
-from pipeline.audio import is_audio_file
-from pipeline.video import extract_frames, get_media_duration, resolve_source
-from pipeline.vision import deduplicate_frames, sharpness_score
+from v2d_core.audio import is_audio_file
+from v2d_core.source import resolve_source
+from v2d_core.video import extract_frames, get_media_duration
+from v2d_core.vision import deduplicate_frames, sharpness_score
 from storage import get_storage
 from workers.common import db_session, mark_failed, set_status, temp_workdir
 

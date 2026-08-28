@@ -10,8 +10,8 @@ from celery_app import celery_app
 from config import get_settings
 from models.transcript import TranscriptSegment
 from models.video import Video, VideoStatus
-from pipeline.audio import extract_audio_track
-from pipeline.transcript import merge_into_sentences, transcribe_api, transcribe_local
+from v2d_core.audio import extract_audio_track
+from v2d_core.transcribe import merge_into_sentences, transcribe_api, transcribe_local
 from storage import get_storage
 from workers.common import db_session, mark_failed, set_status, temp_workdir
 

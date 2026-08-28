@@ -8,9 +8,11 @@ mobile app, desktop app, or the `video2doc` Streamlit tool in this repo, all
 through the same endpoints.
 
 This is the backend counterpart to `video2doc` (the Streamlit tool one level
-up in this repo): same pipeline concepts (frame extraction/dedup, semantic
-chunking, audio notes, group-level summaries, docx/pptx generation), rewritten
-as an async, multi-user, horizontally-scalable service instead of a
+up in this repo). Both now share the **same pipeline code** -- the `v2d_core`
+library in `packages/core` (frame extraction/dedup, semantic sectioning, audio
+notes, group-level summaries, docx/pptx generation). `video2notes` wraps that
+library in an async, multi-user, horizontally-scalable service (REST API +
+Celery + Postgres + object storage); `video2doc` wraps the same library in a
 single-session desktop tool.
 
 ## Architecture
@@ -44,18 +46,19 @@ single-session desktop tool.
         |                |                |                 |
         +----------------+----------------+-----------------+
                          |
-                  pipeline/*  (the actual algorithms --
-                  video/audio/transcript/vision/notes)
-                         |
-                         v
-                    llm/*  (pluggable: local TextRank
-                    or OpenAI -- same interface)
+                  v2d_core  (the shared pipeline library --
+                  packages/core; frame extraction, dedup,
+                  transcription, sectioning, summarization,
+                  docx/pptx rendering)
 ```
 
 Each Celery task downloads what it needs from object storage, does its work
 in a temp directory, uploads results, updates Postgres, and enqueues the next
 stage -- so workers can run on different machines and scale independently of
-the API.
+the API. The algorithms themselves live in **`v2d_core`** (`packages/core`),
+shared with the root `video2doc` project instead of being a second copy; the
+worker layer is the thin adapter between that library and the DB / object
+storage.
 
 ## Pipeline stages (one video's journey)
 
@@ -113,12 +116,16 @@ against **SQLite** and the **local filesystem** (`./local_storage/`) with
 
 ```bash
 python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt   # pulls in the shared pipeline lib via `-e ../packages/core`
 # ffmpeg must be installed on your system (frame/audio extraction)
 
 export CELERY_TASK_ALWAYS_EAGER=true
 uvicorn main:app --reload
 ```
+
+> Run `pip install` from inside `video2notes/` so the `-e ../packages/core`
+> line in `requirements.txt` resolves. The pipeline algorithms live in that
+> shared `v2d_core` package (`packages/core`), not in this directory.
 
 For real async processing without Docker: run Postgres/Redis/MinIO yourself
 (or `docker compose up postgres redis minio`), point `.env` at them, then run
@@ -197,6 +204,10 @@ fallback used by the smoke test.
 - No rate limiting / request quotas yet.
 - `init_db()`'s `create_all` is dev-only; production needs Alembic
   migrations.
-- The `vision.py` module currently only scores/deduplicates frames; it's a
+- `v2d_core/vision.py` currently only scores/deduplicates frames; it's a
   natural place to add OCR (slide text extraction) or VLM-based captioning
   later without touching the rest of the pipeline.
+- The worker layer passes individual keyword arguments into `v2d_core`; it
+  does not yet build a `v2d_core.config.PipelineConfig` from `Settings` /
+  `pipeline_config`. Threading one config object through would remove the
+  per-call argument plumbing in `workers/*.py`.

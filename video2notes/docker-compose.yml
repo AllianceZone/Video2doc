@@ -45,7 +45,9 @@ services:
       retries: 10
 
   api:
-    build: .
+    build:
+      context: ..
+      dockerfile: video2notes/Dockerfile
     command: uvicorn main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
@@ -65,9 +67,12 @@ services:
         condition: service_healthy
     volumes:
       - .:/app
+      - ../packages/core:/packages/core
 
   worker:
-    build: .
+    build:
+      context: ..
+      dockerfile: video2notes/Dockerfile
     command: celery -A celery_app worker --loglevel=info --concurrency=2
     environment:
       DATABASE_URL: postgresql+psycopg2://video2notes:video2notes@postgres:5432/video2notes
@@ -85,6 +90,7 @@ services:
         condition: service_healthy
     volumes:
       - .:/app
+      - ../packages/core:/packages/core
 
 volumes:
   postgres_data:

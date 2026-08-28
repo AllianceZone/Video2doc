@@ -28,27 +28,12 @@ redis>=5.0.4
 # --- Object storage ---
 boto3>=1.34.0
 
-# --- Pipeline: video/audio/frames ---
-yt-dlp>=2024.8.6
-gdown>=5.2.0
-requests>=2.31
-opencv-python-headless>=4.9.0.80
-Pillow>=10.3.0
-scenedetect>=0.6.4
-imagehash>=4.3.1
-numpy>=1.26
-
-# --- Pipeline: transcription ---
-faster-whisper>=1.0.3
-openai>=1.35.0
-
-# --- Pipeline: summarization (local provider) ---
-scikit-learn>=1.4.0
-networkx>=3.2
-
-# --- Pipeline: document generation ---
-python-docx>=1.1.2
-python-pptx>=1.0.2
+# --- Pipeline ---
+# The pipeline (frame extraction, dedup, transcription, sectioning,
+# summarization, docx/pptx rendering) lives in the shared v2d-core package.
+# It brings its own deps: yt-dlp, gdown, opencv, faster-whisper, openai,
+# scikit-learn, networkx, python-docx, python-pptx, ...
+-e ../packages/core
 
 # --- Testing ---
 pytest>=8.2.0

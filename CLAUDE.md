@@ -4,29 +4,24 @@ Guidance for Claude (or any AI coding assistant) working in this repository.
 
 ## What this repository is
 
-This repo contains **two related but independently-runnable projects** that both do the
-same core thing — turn a video or audio recording into a structured Word doc + PowerPoint
-deck (frames/sections, transcript, AI summary, key points) — at two different points on
-the maturity spectrum:
+This repo contains **one shared pipeline library and two front ends** for it — both turn
+a video or audio recording into a structured Word doc + PowerPoint deck (frames/sections,
+transcript, AI summary, key points):
 
-| | `Video2doc/` (repo root) | `Video2doc/video2notes/` |
-|---|---|---|
-| What it is | Single-user desktop tool | Multi-user async backend service |
-| Interface | Streamlit UI (`app.py`) or CLI (`main.py`) | REST API (FastAPI) |
-| State | Files on disk under `output/` | Postgres/SQLite + S3/MinIO/local filesystem |
-| Concurrency | One video at a time, synchronous | Celery job queue, horizontally scalable |
-| Config | `config/config.yaml` (CLI) or sidebar (UI) | `.env` / `Settings` + per-request overrides |
-| Intended use | Personal/manual runs | Powering a web/mobile/desktop client |
+| | `packages/core/` | `Video2doc/` (repo root) | `Video2doc/video2notes/` |
+|---|---|---|---|
+| What it is | The pipeline library (`v2d_core`) | Single-user desktop front end | Multi-user async backend front end |
+| Interface | imported by the other two | Streamlit UI (`app.py`) or CLI (`main.py`) | REST API (FastAPI) + Celery workers |
+| State | none (takes/returns paths + objects) | Files on disk under `output/` | Postgres/SQLite + S3/MinIO/local filesystem |
+| Config | `PipelineConfig` (`config.py`) | `config/config.yaml` (CLI) or sidebar (UI) | `.env` / `Settings` + per-request overrides |
 
-**`video2notes` is a from-scratch reimplementation of the same pipeline concepts as a
-service**, not a wrapper around `video2doc`. The two do not share code or a Python
-package — they share *design*. If you fix a bug or improve an algorithm in one
-(`src/dedup.py` vs `video2notes/pipeline/vision.py`, `src/semantic_chunker.py` vs
-`video2notes/pipeline/notes.py`, etc.), check whether the same fix applies on the other
-side. See the file-correspondence table in `ARCHITECTURE.md`.
+**The pipeline is `v2d_core` and only `v2d_core`.** `video2doc/main.py`, `video2doc/app.py`,
+and `video2notes/workers/*.py` all import it — there is no second copy. A bug fix or
+algorithm change goes in `packages/core/` once. (The old `video2doc/src/*` modules are a
+dead copy pending deletion — don't add to them or fix bugs there; fix `v2d_core`.)
 
-Start with `README.md` (repo root) and `video2notes/README.md` — both are thorough and
-kept up to date; this file does not repeat their content, only orients you around it.
+Start with `packages/core/README.md`, then `README.md` (repo root) and
+`video2notes/README.md` — all kept up to date; this file only orients you around them.
 
 ## Running things
 
@@ -34,7 +29,7 @@ kept up to date; this file does not repeat their content, only orients you aroun
 
 ```bash
 python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt            # includes `-e packages/core` (the v2d_core library)
 # ffmpeg must be on PATH
 
 streamlit run app.py                       # interactive UI
@@ -46,75 +41,69 @@ python main.py --config config/config.yaml # CLI, config-driven, supports batch 
 ```bash
 cd video2notes
 python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt             # includes `-e ../packages/core`
 
 export CELERY_TASK_ALWAYS_EAGER=true        # zero-dependency local dev (SQLite + local fs, synchronous tasks)
 uvicorn main:app --reload                   # docs at /docs
 
 # OR, for real async processing:
-docker compose up --build                   # Postgres + Redis + MinIO + api + worker
+docker compose up --build                   # Postgres + Redis + MinIO + api + worker (build context = repo root)
 ```
 
 ### Tests
 
 ```bash
-cd video2notes
-pytest tests/ -v
+pytest packages/core/tests -v               # the pipeline, standalone
+cd video2notes && pytest tests/ -v          # the pipeline through the API + workers + DB + storage
 ```
 
-`tests/test_pipeline_smoke.py` runs the **entire pipeline for real** (ffmpeg-generated
-test video, real frame extraction/dedup/chunking/audio-notes/local-LLM
-summarization/docx-pptx building) with only the Whisper model call mocked. Treat this as
-the primary regression guard for both `video2notes/pipeline/*` and, by extension, the
-mirrored logic in `video2doc/src/*` — there is no equivalent automated test for the root
-`video2doc` project, so changes there should be checked manually (`streamlit run app.py`
-or a CLI run against a short sample clip) before considering them done.
+Both `test_pipeline_smoke.py` files run the **entire pipeline for real** (ffmpeg-generated
+test video, real frame extraction/dedup/sectioning/audio-notes/local summarization/
+docx-pptx building) with only the Whisper model call mocked. `packages/core/tests` is the
+fast primary guard; `video2notes/tests` additionally covers the worker/DB/storage
+wiring. There is no automated test for the Streamlit UI — after changing `app.py`, drive
+it (`streamlit run app.py`, or `streamlit.testing.v1.AppTest`) before calling it done.
 
 ## Repository conventions to follow
 
-- **Module-per-concern, function-per-stage.** Both `src/` and `video2notes/pipeline/`
-  are organized as one file per pipeline stage (extraction, dedup, transcription,
-  chunking, summarization, document building) with small, mostly-pure functions taking
-  explicit arguments — not classes with hidden state. Follow this shape when adding a
-  stage rather than introducing a new pattern.
+- **Module-per-concern, function-per-stage.** `v2d_core/` is one file per pipeline
+  stage (source, video, vision, audio, transcribe, sections, summarize, render/) with
+  small, mostly-pure functions taking explicit arguments — not classes with hidden
+  state. Follow this shape when adding a stage rather than introducing a new pattern.
 - **Every module gets a module-level docstring** explaining what it does and, often,
-  *why* it's built the way it is (see `src/summarizer.py`, `src/semantic_chunker.py`,
-  `video2notes/pipeline/notes.py` for good examples). Preserve this — the docstrings
-  carry real design rationale (e.g. why summaries are generated one level up from
-  sections, why near-duplicate frames keep the sharper one, why a tiny amount of
-  transcript returns an empty summary instead of restating itself).
-- **Logging, not print.** Every module gets its own `logging.getLogger("video2doc.<module>")`
-  / `logging.getLogger("video2notes.<module>")` logger. Use it for anything a user
-  running the CLI/worker would want to see; don't add `print()`.
-- **Config flows through explicit parameters, not globals.** `main.py`/`app.py` read
-  `config.yaml` / sidebar widgets and pass values as keyword arguments into `src/*`
-  functions. `video2notes` does the same via `Settings` (`config.py`) merged with a
-  per-`Video` `pipeline_config` JSON snapshot. When adding a new tunable, thread it
-  through this way — don't reach for `os.environ` inside a pipeline function.
-- **Never hard-fail on missing AI/API config.** `summarization.method: "auto"` and
-  `LLM_PROVIDER` both degrade to the local, dependency-light, no-API-key extractive
-  summarizer (TF-IDF + TextRank) rather than crashing. Keep this fallback behavior
-  intact in anything you touch in `summarizer.py` / `llm/`.
-- **Resume / idempotency matters in `main.py`.** `pipeline.resume: true` skips stages
-  whose output directory/file already exists. If you change what a stage writes or
-  where, make sure the resume-detection logic (`if resume and any(dir.iterdir())`, `if
-  resume and raw_json_path.exists()`) still matches reality.
+  *why* it's built the way it is (see `v2d_core/summarize.py`, `v2d_core/sections.py`,
+  `v2d_core/pipeline.py`). Preserve this — the docstrings carry real design rationale
+  (e.g. why summaries are generated one level up from sections, why near-duplicate
+  frames keep the sharper one, why a tiny amount of transcript returns an empty summary,
+  why section transcript attribution is overlap-aware).
+- **`v2d_core` imports no web framework, no ORM, no storage SDK.** If you need
+  `fastapi`, `sqlalchemy`, `boto3`, or `streamlit` inside `packages/core/`, the boundary
+  has broken — that logic belongs in a front end.
+- **Logging, not print.** `v2d_core` modules use `get_logger("<module>")` (→
+  `v2d.<module>`); front ends call `configure_logging()` once at startup. Don't add
+  `print()`.
+- **Config flows through explicit parameters, not globals.** Front ends read
+  `config.yaml` / sidebar widgets / `Settings` and pass values as keyword arguments
+  (or a `PipelineConfig`) into `v2d_core` functions. When adding a new tunable, thread
+  it through — don't reach for `os.environ` inside a pipeline function.
+- **Never hard-fail on missing AI/API config.** `summarization.method: "auto"` /
+  `llm_provider` degrade to the local, no-API-key extractive summarizer (TF-IDF +
+  TextRank) rather than crashing. Keep this intact in `v2d_core/summarize.py`.
+- **Resume / idempotency.** `v2d_core.pipeline.run_pipeline` (used by the CLI) skips a
+  stage when `config.resume` is set and its output already exists. If you change what a
+  stage writes or where, update the resume checks in `pipeline.py` to match.
 - **Frame filenames encode timestamps** (`frame_HH-MM-SS.jpg`) and are the join key
-  between frames and transcript segments throughout the codebase
-  (`hhmmss_to_seconds` / `seconds_to_filename_stamp` in `src/utils.py`, duplicated in
-  `video2notes/pipeline/video.py` and `pipeline/notes.py`). Don't change this format
-  without updating every place that parses it.
+  between frames and transcript segments (`v2d_core/timecode.py`). Don't change this
+  format without updating every parser.
 - **`video2notes` workers are stateless between stages.** Each Celery task
   (`workers/*.py`) opens its own short DB session (`workers/common.db_session`),
-  downloads what it needs from `storage.get_storage()` into a temp dir, does its work,
-  uploads results, and enqueues the next task. Don't hold a DB session or local files
-  open across a stage boundary, and don't rely on two tasks running on the same
-  machine/filesystem.
-- **Storage and LLM provider are both behind small abstract interfaces**
-  (`video2notes/storage/s3.py:StorageBackend`, `video2notes/llm/base.py:LLMProvider`).
-  Add new backends/providers by implementing the interface and wiring them into the
-  respective factory function (`get_storage()`, `get_llm_provider()`) — callers should
-  never import `boto3` or `openai` directly.
+  downloads what it needs from `storage.get_storage()` into a temp dir, calls
+  `v2d_core` functions, uploads results, and enqueues the next task. Don't hold a DB
+  session or local files open across a stage boundary.
+- **Storage is behind a small abstract interface** (`video2notes/storage/s3.py:
+  StorageBackend`); the **summarizer** likewise (`v2d_core/summarize.py:Summarizer`).
+  Add backends/providers by implementing the interface and wiring the factory
+  (`get_storage()`, `get_summarizer()`) — callers never import `boto3` / `openai`.
 
 ## Known gotchas
 
@@ -122,8 +111,9 @@ or a CLI run against a short sample clip) before considering them done.
   backend self-test breaks against bcrypt 4.x's changed internals. If you bump passlib,
   re-check this; the comment in `requirements.txt` explains the workaround (or switch
   `api/security.py` to call `bcrypt` directly).
-- **`ffmpeg`/`ffprobe` must be on `PATH`** for both projects — there's no bundled
-  binary and no pure-Python fallback for frame/audio extraction.
+- **`ffmpeg`/`ffprobe` must be on `PATH`** — `v2d_core/ffmpeg.py` falls back to the
+  `imageio-ffmpeg` static binary for `ffmpeg` *only if* that optional dep is installed
+  (`pip install -e "packages/core[bundled-ffmpeg]"`); `ffprobe` has no fallback.
 - **`init_db()`'s `create_all` is dev-only.** It's only invoked automatically against
   SQLite in `video2notes/main.py`'s lifespan hook. Production against Postgres needs
   Alembic migrations (not yet set up — see `video2notes/README.md`'s "Known
@@ -144,14 +134,12 @@ or a CLI run against a short sample clip) before considering them done.
 
 ## When making changes
 
+- The pipeline lives in `packages/core/` (`v2d_core`) — one copy. Fix bugs and change
+  algorithms there, not in the dead `video2doc/src/*`.
 - If a change affects the pipeline's *behavior* (thresholds, grouping logic, summary
-  triggering, document layout), update the corresponding README section — both READMEs
-  are written as user-facing documentation of exact current behavior, not aspirational
-  docs, and are treated as accurate by users tuning `config.yaml` / request payloads.
-- If a change touches the semantic-chunking or summary-grouping logic, update it in
-  **both** `src/semantic_chunker.py` + `video2notes/pipeline/notes.py`, and in both
-  `src/summarizer.py` + `video2notes/llm/local.py` — they're intentionally kept in
-  lockstep (same thresholds, same docstrigs-as-rationale, same `MIN_SENTENCES_FOR_SUMMARY`
-  behavior) even though they don't share code.
-- After changing anything in `video2notes/pipeline/`, `workers/`, or `llm/`, run
-  `pytest video2notes/tests/ -v` — the smoke test exercises the full path end to end.
+  triggering, document layout), update the corresponding README section — all three
+  READMEs document exact current behavior, not aspirational docs, and users tune
+  `config.yaml` / request payloads against them.
+- After changing anything in `v2d_core`, run `pytest packages/core/tests -v`. If you
+  touched the transcription boundary, worker wiring, storage, or the API, also run
+  `cd video2notes && pytest tests/ -v`. After changing `app.py`, drive the Streamlit UI.

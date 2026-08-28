@@ -1,0 +1,18 @@
+# Build context for video2notes/Dockerfile is the repo root; keep it lean.
+.git
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/.pytest_cache
+venv/
+**/venv/
+.venv/
+output/
+_ui_uploads/
+input_transcripts/
+video2notes/local_storage/
+video2notes/*.db
+**/.env
+node_modules/
+web/
+artifacts/

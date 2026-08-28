@@ -155,12 +155,14 @@ class AutoSummarizer(Summarizer):
             return self._local.summarize(text, style, max_summary_sentences, max_key_points)
 
 
-def get_summarizer(method: str = "auto", *, api_key_env: str = "OPENAI_API_KEY",
+def get_summarizer(method: str = "auto", *, api_key: str | None = None,
+                   api_key_env: str = "OPENAI_API_KEY",
                    openai_model: str = "gpt-4o-mini") -> Summarizer:
     """Pick a summarizer. ``"openai"`` requires a key; ``"auto"`` uses it when
-    present and otherwise (or on error) degrades to local."""
+    present and otherwise (or on error) degrades to local. An explicit
+    ``api_key`` wins over the ``api_key_env`` environment variable."""
     local = LocalTextRankSummarizer()
-    api_key = os.environ.get(api_key_env, "")
+    api_key = api_key or os.environ.get(api_key_env, "")
 
     if method == "local":
         return local

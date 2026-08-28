@@ -1,3 +1,5 @@
+# Build context is the REPOSITORY ROOT (see docker-compose.yml), not video2notes/,
+# so the shared v2d-core package under packages/core is available to COPY.
 FROM python:3.11-slim
 
 # ffmpeg is required by the pipeline (frame extraction, audio extraction/clips);
@@ -8,10 +10,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
+# The shared pipeline library. requirements.txt installs it with `-e ../packages/core`
+# (resolves to /packages/core from /app), so it must be present before pip runs.
+COPY packages/core /packages/core
+
+COPY video2notes/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY video2notes/ /app/
 
 EXPOSE 8000
 

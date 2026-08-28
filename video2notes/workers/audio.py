@@ -13,8 +13,8 @@ from config import get_settings
 from models.note import Section
 from models.transcript import Frame, TranscriptSegment
 from models.video import Video, VideoStatus
-from pipeline.audio import extract_audio_clip
-from pipeline.notes import compute_sections, representative_images
+from v2d_core.audio import extract_audio_clip
+from v2d_core.sections import compute_sections, representative_images
 from storage import get_storage
 from workers.common import db_session, mark_failed, set_status, temp_workdir
 

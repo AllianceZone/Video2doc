@@ -59,8 +59,7 @@ Verify with: `ffmpeg -version`
 ```bash
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-pip install -e packages/core    # the v2d_core pipeline library (used by main.py)
+pip install -r requirements.txt   # installs the v2d_core pipeline library + Streamlit/CLI extras
 ```
 
 > **GPU (optional, for faster local transcription):** if you have an NVIDIA GPU

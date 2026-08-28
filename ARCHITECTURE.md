@@ -168,13 +168,9 @@ build are two separate steps, with the review stage sitting between them.
       │              │                   │                 mark COMPLETED
       └──────────────┴───────────────────┴─────────────────────┘
                                  │
-                          pipeline/*  (video.py, audio.py, transcript.py,
-                          vision.py, notes.py — the actual algorithms,
-                          each stateless / pure-function style)
-                                 │
-                                 ▼
-                          llm/*  (pluggable: LocalTextRankProvider or
-                          OpenAIProvider, same LLMProvider interface)
+                          v2d_core  (the shared pipeline library — frame
+                          extraction, dedup, transcription, sectioning,
+                          summarization, docx/pptx rendering; see §3)
 ```
 
 Each Celery task is self-contained: it opens its own short DB session
@@ -257,13 +253,14 @@ endpoint is configured (`api/videos.py:_stream_or_redirect`).
 filesystem if `use_local_storage_fallback` (default true) — so the service runs with
 zero external dependencies out of the box.
 
-**LLM provider** (`llm/`) — `LLMProvider` ABC with a single `summarize(text, style,
-max_summary_sentences, max_key_points)` method. `LocalTextRankProvider` (same TF-IDF +
-PageRank extractive approach as `video2doc/src/summarizer.py`'s local path, no API key)
-and `OpenAIProvider` (genuine synthesis via chat completion, JSON-mode prompt).
-`get_llm_provider()` picks OpenAI only if `llm_provider == "openai"` **and** an API key
-is actually set, otherwise logs a warning and falls back to local — mirroring
-`video2doc`'s "never hard-fail on missing AI config" behavior.
+**Summarizer** (`v2d_core/summarize.py`) — `Summarizer` ABC with a single
+`summarize(text, style, max_summary_sentences, max_key_points)` method.
+`LocalTextRankSummarizer` (TF-IDF + PageRank extractive, no API key),
+`OpenAISummarizer` (genuine synthesis via chat completion), and `AutoSummarizer`
+(OpenAI when a key is present, per-call fallback to local on any error).
+`workers/summarization.py` builds one from `settings.llm_provider` +
+`settings.openai_api_key` via `get_summarizer(...)`, keeping the "never hard-fail
+on missing AI config" behavior.
 
 ### 2.6 Deployment (`docker-compose.yml`, `Dockerfile`)
 
@@ -275,9 +272,16 @@ share the same image/build (`Dockerfile`: `python:3.11-slim` + `ffmpeg`/`libgl1`
 differs. Both depend on the three infra services being `service_healthy` before
 starting.
 
-For local dev without Docker: `CELERY_TASK_ALWAYS_EAGER=true` runs Celery tasks
-synchronously in-process, and unset `DATABASE_URL`/`S3_*` default to SQLite + local
-filesystem — the same code path the test suite uses.
+The build context is the **repository root** (`docker-compose.yml` sets
+`context: ..`, `dockerfile: video2notes/Dockerfile`, with a root `.dockerignore`)
+so the shared `packages/core` (`v2d_core`) is available to `COPY`; the Dockerfile
+copies it to `/packages/core` before `pip install -r requirements.txt`, which
+picks it up via the `-e ../packages/core` line.
+
+For local dev without Docker: `pip install -e packages/core` once, then
+`CELERY_TASK_ALWAYS_EAGER=true` runs Celery tasks synchronously in-process, and
+unset `DATABASE_URL`/`S3_*` default to SQLite + local filesystem — the same code
+path the test suite uses.
 
 ### 2.7 Testing
 
@@ -293,32 +297,37 @@ S3 backend against a mocked S3 (`moto`).
 
 ---
 
-## 3. Correspondence between the two implementations
+## 3. The shared pipeline: `v2d_core`
 
-`video2notes` reimplements (does not import) the same algorithms as `video2doc`, adapted
-to be stateless/service-friendly (functions take/return plain paths and dicts instead of
-touching a shared `output/` tree). Keep these in sync when the underlying algorithm
-changes:
+The pipeline used to be implemented twice (`video2doc/src/*` and
+`video2notes/pipeline/*` + `llm/*`), kept in sync by hand. It is now **one
+importable library**, `packages/core` (`v2d_core`), that both projects depend
+on. `video2notes/pipeline/` and `video2notes/llm/` have been removed; `src/*`
+remains only until its last few consumers are gone.
 
-| Concept | `video2doc` | `video2notes` |
-|---|---|---|
-| Source resolution | `src/downloader.py` | `pipeline/video.py` (`resolve_source`) |
-| Frame extraction | `src/frame_extractor.py` | `pipeline/video.py` (`extract_frames`) |
-| Frame dedup | `src/dedup.py` | `pipeline/vision.py` |
-| Transcription | `src/transcriber.py` | `pipeline/transcript.py` (`transcribe_local`/`transcribe_api`) |
-| External transcript parsing | `src/transcript_parser.py` | `pipeline/transcript.py` (`parse_external_transcript`) |
-| Sentence merging | `src/text_utils.py` | `pipeline/transcript.py` (`merge_into_sentences`) |
-| Audio clip extraction | `src/audio_clipper.py` | `pipeline/audio.py` |
-| Semantic chunking / grouping | `src/semantic_chunker.py` | `pipeline/notes.py` (`compute_sections`/`group_sections_for_summary`) |
-| Summarization (extractive) | `src/summarizer.py` (`_summarize_local`) | `llm/local.py` |
-| Summarization (OpenAI) | `src/summarizer.py` (`_summarize_openai`) | `llm/openai.py` |
-| Document building | `src/docx_builder.py`, `src/pptx_builder.py` | `pipeline/notes.py` (`build_docx`/`build_pptx`/`build_audio_docx`/`build_audio_pptx`) |
+| Concept | `v2d_core` module |
+|---|---|
+| Source resolution (youtube / gdrive / zoho / local) | `source.py` (`resolve_source`) |
+| Frame extraction | `video.py` (`extract_frames`, `get_media_duration`) |
+| Frame dedup + sharpness | `vision.py` (`deduplicate_frames`, `sharpness_score`) |
+| Audio track + per-section clips | `audio.py` (`extract_audio_track`, `extract_audio_clip`) |
+| Transcription (local / api / external) + sentence merge | `transcribe.py` |
+| Semantic sectioning + summary grouping | `sections.py` (`compute_sections`, `group_sections_for_summary`) |
+| Summarization (local TextRank / OpenAI / auto) | `summarize.py` (`get_summarizer`, `summarize_group`) |
+| Word / PowerPoint / transcript rendering | `render/` (`build_sections_*`, `build_frames_*`, `build_audio_*`, `write_transcript_files`) |
+| Interchange model | `types.py` (`Notes`, `Section`, `Group`, `Segment`) |
+| Config | `config.py` (`PipelineConfig`) |
+| Orchestration + resume + progress events | `pipeline.py` (`RunContext`, `run_pipeline`, `render_documents`) |
 
-Config knobs are named consistently across both (`similarity_threshold`,
-`max_chunk_seconds`, `max_frames_per_chunk`, `summary_group_size`,
-`max_summary_group_seconds`, `hamming_threshold`, …) — `video2notes/config.py`'s
-`Settings` fields are explicitly documented as mirroring `video2doc`'s
-`config/config.yaml`, with per-request overrides available via `VideoCreate`.
+**Who calls it:** `video2doc/main.py` (CLI) and `video2doc/app.py` (Streamlit)
+build a `PipelineConfig` + `RunContext` (or call the stage functions directly for
+the review/edit flow); `video2notes/workers/*.py` call the stage functions
+between DB/storage operations. `video2notes/config.py`'s `Settings` still mirrors
+`video2doc/config/config.yaml`; the worker layer translates those into
+`v2d_core` call arguments (it does not yet build a `PipelineConfig`).
+
+`packages/core/tests/test_pipeline_smoke.py` and
+`video2notes/tests/test_pipeline_smoke.py` both exercise the full path.
 
 ---
 

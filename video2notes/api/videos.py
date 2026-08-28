@@ -1,4 +1,5 @@
 import shutil
+import tempfile
 import uuid
 from pathlib import Path
 from typing import List
@@ -85,7 +86,7 @@ def upload_video(
     safe_name = Path(file.filename or "upload").name
     upload_key = f"videos/{video_id}/uploads/{safe_name}"
 
-    tmp_path = Path(f"/tmp/{video_id}_{safe_name}")
+    tmp_path = Path(tempfile.gettempdir()) / f"{video_id}_{safe_name}"
     try:
         with open(tmp_path, "wb") as f:
             shutil.copyfileobj(file.file, f, length=16 * 1024 * 1024)

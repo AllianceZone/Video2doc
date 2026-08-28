@@ -11,15 +11,15 @@ from pathlib import Path
 
 from celery_app import celery_app
 from config import get_settings
-from llm import get_llm_provider
 from models.note import Note, Section, SummaryGroup
 from models.transcript import Frame, TranscriptSegment
 from models.video import Video, VideoStatus
-from pipeline.notes import (
-    build_audio_docx, build_audio_pptx, build_docx, build_pptx,
-    group_sections_for_summary, summarize_group,
-)
 from storage import get_storage
+from v2d_core.render import (
+    build_audio_docx, build_audio_pptx, build_sections_docx, build_sections_pptx,
+)
+from v2d_core.sections import group_sections_for_summary
+from v2d_core.summarize import get_summarizer, summarize_group
 from workers.common import db_session, mark_failed, set_status, temp_workdir
 
 logger = logging.getLogger("video2notes.workers.summarization")
@@ -29,7 +29,11 @@ logger = logging.getLogger("video2notes.workers.summarization")
 def process_summarization(self, video_id: str):
     settings = get_settings()
     storage = get_storage()
-    provider = get_llm_provider()
+    provider = get_summarizer(
+        "openai" if settings.llm_provider == "openai" else "local",
+        api_key=settings.openai_api_key,
+        openai_model=settings.openai_model,
+    )
 
     try:
         with db_session() as db:
@@ -126,11 +130,11 @@ def process_summarization(self, video_id: str):
                                 sec["audio_clip"] = audio_clip
                                 sec["transcript_text"] = ref["transcript_text"]
 
-                    build_docx(groups, title, docx_path, overall_summary=overall["summary"],
-                               overall_key_points=overall["key_points"],
-                               image_width_inches=cfg.get("image_width_inches", 5.5))
-                    build_pptx(groups, title, pptx_path, overall_summary=overall["summary"],
-                               overall_key_points=overall["key_points"])
+                    build_sections_docx(groups, title, docx_path, overall_summary=overall["summary"],
+                                        overall_key_points=overall["key_points"],
+                                        image_width_inches=cfg.get("image_width_inches", 5.5))
+                    build_sections_pptx(groups, title, pptx_path, overall_summary=overall["summary"],
+                                        overall_key_points=overall["key_points"])
                 else:
                     # No sections (chunking disabled / no frames) -- fall back to the
                     # audio-style transcript report so there's still a usable document.
