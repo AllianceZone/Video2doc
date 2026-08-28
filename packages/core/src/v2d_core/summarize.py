@@ -10,8 +10,6 @@ IMPORTANT: summarizing a tiny amount of text has nothing to compress -- every
 implementation returns an EMPTY summary below ``MIN_SENTENCES_FOR_SUMMARY``
 rather than parroting the input back. Callers group enough transcript together
 first. Never hard-fail on missing AI config -- degrade to local.
-
-Kept in lockstep with ``video2doc/src/summarizer.py``.
 """
 
 from __future__ import annotations

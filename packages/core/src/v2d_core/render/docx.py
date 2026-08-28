@@ -4,8 +4,6 @@
     takeaways, then each nested section's image(s) + audio-note link + transcript.
   - ``build_frames_docx``   : the classic one-entry-per-frame report.
   - ``build_audio_docx``    : audio-only input -- summary + timestamped transcript.
-
-Ported from ``video2notes/pipeline/notes.py`` + ``video2doc/src/docx_builder.py``.
 """
 
 from __future__ import annotations

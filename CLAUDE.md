@@ -17,8 +17,7 @@ transcript, AI summary, key points):
 
 **The pipeline is `v2d_core` and only `v2d_core`.** `video2doc/main.py`, `video2doc/app.py`,
 and `video2notes/workers/*.py` all import it — there is no second copy. A bug fix or
-algorithm change goes in `packages/core/` once. (The old `video2doc/src/*` modules are a
-dead copy pending deletion — don't add to them or fix bugs there; fix `v2d_core`.)
+algorithm change goes in `packages/core/` once.
 
 Start with `packages/core/README.md`, then `README.md` (repo root) and
 `video2notes/README.md` — all kept up to date; this file only orients you around them.
@@ -135,7 +134,8 @@ it (`streamlit run app.py`, or `streamlit.testing.v1.AppTest`) before calling it
 ## When making changes
 
 - The pipeline lives in `packages/core/` (`v2d_core`) — one copy. Fix bugs and change
-  algorithms there, not in the dead `video2doc/src/*`.
+  algorithms there; the front ends (`main.py`, `app.py`, `video2notes/workers/*`) are
+  thin adapters.
 - If a change affects the pipeline's *behavior* (thresholds, grouping logic, summary
   triggering, document layout), update the corresponding README section — all three
   READMEs document exact current behavior, not aspirational docs, and users tune

@@ -5,9 +5,7 @@
   - ``build_frames_pptx``   : one slide per kept frame.
   - ``build_audio_pptx``    : paginated transcript slides for audio-only input.
 
-Ported from ``video2doc/src/pptx_builder.py`` (the more polished of the two
-implementations). Palette avoids AI-slide-deck cliches: no accent stripes, no
-default blue.
+Palette avoids AI-slide-deck cliches: no accent stripes, no default blue.
 """
 
 from __future__ import annotations

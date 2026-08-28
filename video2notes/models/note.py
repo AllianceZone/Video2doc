@@ -8,7 +8,7 @@ from models.base import IDMixin, TimestampMixin
 class Section(Base, IDMixin, TimestampMixin):
     """A semantically-grouped section: a handful of consecutive frames whose
     transcript is topically similar, shown as one report entry (image(s) +
-    audio note + transcript) -- see pipeline/notes.py."""
+    audio note + transcript) -- see v2d_core.sections."""
     __tablename__ = "sections"
 
     video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), nullable=False, index=True)
@@ -26,7 +26,7 @@ class Section(Base, IDMixin, TimestampMixin):
 class SummaryGroup(Base, IDMixin, TimestampMixin):
     """Several Sections combined together to generate one real "takeaway"
     summary from -- summarizing a single tiny section restates it instead of
-    compressing anything. See pipeline/notes.py / llm/."""
+    compressing anything. See v2d_core.sections / v2d_core.summarize."""
     __tablename__ = "summary_groups"
 
     video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), nullable=False, index=True)

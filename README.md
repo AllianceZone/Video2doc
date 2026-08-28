@@ -263,6 +263,5 @@ video2doc/
 ├── packages/core/             # v2d_core — the pipeline library (see packages/core/README.md)
 │   └── src/v2d_core/          #   source · video · vision · audio · transcribe · sections
 │                              #   summarize · render/ · types (Notes) · config · pipeline
-├── src/                       # legacy pipeline modules — superseded by v2d_core, pending removal
 └── output/                    # generated per-run (git-ignored)
 ```

@@ -5,9 +5,6 @@ Two consecutive frames merge into the same section when the transcript spoken
 around them is similar (TF-IDF cosine) *and* they're close in time -- five
 frames of someone talking through the same slide become one section, not five
 near-identical report entries.
-
-Kept in lockstep with ``video2doc/src/semantic_chunker.py`` (same thresholds,
-same rationale) -- change one, change both.
 """
 
 from __future__ import annotations

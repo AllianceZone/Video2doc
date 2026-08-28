@@ -20,119 +20,50 @@ Word/PowerPoint documents.
 
 ## 1. `video2doc` — desktop tool
 
-> **Migration in progress.** The pipeline is being consolidated into a single
-> importable library, `packages/core` (`v2d_core`), shared by this project and
-> `video2notes` instead of the two hand-mirrored copies. Both `main.py` (CLI)
-> and `app.py` (Streamlit) now run entirely on `v2d_core`; `src/*` is retained
-> only until the `video2notes` workers are moved over and it can be deleted.
-> See `packages/core/README.md`. The stage descriptions below still describe the
-> algorithms accurately — they were ported, not rewritten — but for `video2doc`
-> the module paths are now under `v2d_core/` (see the map in §3).
+Two thin front ends over `v2d_core` (§3). Neither contains pipeline algorithms;
+they read settings, resolve the source, call `v2d_core`, and present the result.
 
 ### 1.1 Entry points
 
-- **`app.py`** — Streamlit UI. Three-stage session-state machine: `setup` → `review` →
-  `done`. All pipeline settings live in the sidebar (frame extraction, dedup,
-  transcription, summarization, output format, chunking) and are read directly into
-  local variables that get passed as kwargs into `src/*` functions — there is no config
-  object shared between the UI and the CLI.
-- **`main.py`** — CLI. Reads `config/config.yaml` (via PyYAML) into a plain dict,
-  drives the same `src/*` functions, and additionally supports:
+- **`main.py`** — CLI. Reads `config/config.yaml` (via PyYAML) into a dict,
+  turns it into a `v2d_core.config.PipelineConfig` (`PipelineConfig.from_legacy_yaml`
+  maps the historical key names — `chunking` → `sectioning`, the
+  `external_transcript_dir`/`_filename` pair → one path), builds a `RunContext`, and
+  calls `v2d_core.pipeline.run_pipeline` then `render_documents`. Additionally:
   - **Batch mode** (`input.source_type: local_folder`): iterates every video/audio file
     directly inside a folder, each into its own `output/<name>/`.
-  - **Resume** (`pipeline.resume: true`, default on): before each stage, checks whether
-    that stage's output already exists on disk and skips it if so (raw frames, deduped
-    frames, transcript JSON). Deleting the relevant subfolder/file forces a redo.
+  - **Resume** (`pipeline.resume: true`, default on): `run_pipeline` skips a stage when
+    its output already exists (`frames_raw/`, `frames_deduped/`,
+    `transcript/segments.raw.json`). Delete the relevant subfolder/file to force a redo.
+- **`app.py`** — Streamlit UI. Three-stage session-state machine: `setup` → `review` →
+  `done`. Settings live in the sidebar and are passed as keyword arguments into the
+  `v2d_core` stage functions directly (not via `run_pipeline`), because the review step
+  sits *between* running the pipeline and rendering the documents (see §1.3).
 
-### 1.2 Pipeline stages (`src/`)
-
-```
-Input source
-     │
-     ▼
-downloader.py ─────────► resolve_video()
-  youtube (yt-dlp) / gdrive (gdown) / zoho (best-effort HTTP) / local (as-is)
-     │
-     ▼
-  audio-only file? ──yes──► skip straight to transcription
-     │no
-     ▼
-frame_extractor.py ─────► extract_frames()
-  fixed interval (ffmpeg -ss) and/or PySceneDetect scene-change timestamps,
-  merged + deduped by min-gap, saved as frame_HH-MM-SS.<fmt>
-     │
-     ▼
-dedup.py ────────────────► deduplicate_frames()
-  1. drop blurry (Laplacian variance < threshold)
-  2. drop near-blank (stddev < threshold)
-  3. perceptual-hash (pHash) walk: near-duplicate of last KEPT frame → keep
-     whichever is sharper (Laplacian variance), not just the earlier one
-     │
-     ▼
-transcriber.py ──────────► transcribe()  [or transcript_parser.py for bring-your-own]
-  local: faster-whisper (CPU/GPU, tiny→large-v3/turbo/distil)
-  api:   OpenAI Whisper API
-  external: parse .srt/.vtt/.json/.txt (timestamped or plain-paragraph, the
-            latter spread proportionally across known video duration)
-  → writes .json/.txt/.srt transcript files
-     │
-     ▼
-text_utils.py ───────────► merge_into_sentences()
-  groups choppy Whisper fragments into sentence-level segments (regex sentence-end
-  detection), WITHOUT touching the raw segments already saved to disk
-     │
-     ▼
-summarizer.py ───────────► generate_summary()
-  method "auto"|"local"|"openai"; "auto" tries OpenAI (if OPENAI_API_KEY set) and
-  falls back to local on any failure. "local" = TF-IDF + cosine-similarity graph +
-  networkx PageRank (TextRank), selecting existing sentences (extractive, no
-  invention). Returns EMPTY summary/key_points below MIN_SENTENCES_FOR_SUMMARY (4)
-  rather than restating a handful of sentences as a fake "summary".
-     │
-     ▼
-semantic_chunker.py ─────► compute_chunks() + group_chunks_for_summary()
-  (video only, if chunking.enabled) — walks kept frames in time order, merges
-  consecutive frames into one "chunk" when: time gap ≤ max_chunk_seconds AND
-  chunk size < max_frames_per_chunk AND TF-IDF cosine similarity of adjacent
-  frames' transcript windows ≥ similarity_threshold. Chunks are then further
-  grouped (group_chunks_for_summary) by count/time so summaries are generated
-  over enough material to actually compress something — NOT one summary per
-  tiny chunk.
-     │
-     ▼
-audio_clipper.py ────────► extract_audio_clip() — ffmpeg cut per chunk, mp3
-     │
-     ▼
-docx_builder.py / pptx_builder.py
-  build_document / build_audio_document / build_chunked_document  (docx)
-  build_pptx     / build_audio_pptx     / build_chunked_pptx       (pptx)
-  → overall Summary + Key Points up front, then either the classic
-    one-entry-per-frame report or the chunked "group → section" report
-```
-
-### 1.3 Output layout (per run)
+### 1.2 Output layout (per run)
 
 ```
 output/<video_title>/
-├── frames_raw/            # every extracted frame, pre-dedup (kept unless output.keep_raw_frames: false)
-├── frames_deduped/         # frames actually used downstream
-├── audio_notes/            # per-chunk audio clips (chunked mode)
-├── transcript/
-│   ├── <name>_transcript.json / .txt / .srt
-│   └── <name>_summary.json
+├── notes.json             # the structured document — source of truth (v2d_core.types.Notes)
+├── frames_raw/            # every extracted frame, pre-dedup (kept unless keep_raw_frames: false)
+├── frames_deduped/        # frames actually used downstream
+├── audio_notes/           # per-section audio clips (sectioned mode)
+├── transcript/            # transcript.json / .txt / .srt  (+ segments.raw.json for resume)
+├── audio.wav              # extracted 16kHz mono track (local/api transcription)
 ├── video_report.docx
 └── video_report.pptx
 ```
 
-### 1.4 Streamlit review/edit loop
+### 1.3 Streamlit review/edit loop
 
 `app.py`'s `review` stage lets the user, before final export: toggle individual frames
-in/out (`included_frames`), edit the transcript text paired with each frame
-(per-frame mode only — chunked mode regenerates section text fresh from the source
-transcript instead, since per-frame edits don't map onto merged sections), and edit the
-overall summary/key points. Only on clicking "Generate" does it call
-`docx_builder`/`pptx_builder`/`semantic_chunker` — the pipeline run and the document
-build are two separate steps, with the review stage sitting between them.
+in/out, edit the transcript text paired with each frame (non-sectioned mode only —
+sectioned mode regenerates section text fresh from the source transcript, since
+per-frame edits don't map onto merged sections), and edit the overall summary/key
+points. Only on "Generate" does it call `v2d_core.sections` + `v2d_core.render` — the
+pipeline run and the document build are two separate steps with the review stage
+between them. `text_overrides` / `transcript_text_override` on the `v2d_core` renderers
+exist for exactly this flow.
 
 ---
 
@@ -301,9 +232,9 @@ S3 backend against a mocked S3 (`moto`).
 
 The pipeline used to be implemented twice (`video2doc/src/*` and
 `video2notes/pipeline/*` + `llm/*`), kept in sync by hand. It is now **one
-importable library**, `packages/core` (`v2d_core`), that both projects depend
-on. `video2notes/pipeline/` and `video2notes/llm/` have been removed; `src/*`
-remains only until its last few consumers are gone.
+importable library**, `packages/core` (`v2d_core`), that both front ends depend
+on. `video2doc/src/`, `video2notes/pipeline/`, and `video2notes/llm/` have all
+been removed.
 
 | Concept | `v2d_core` module |
 |---|---|

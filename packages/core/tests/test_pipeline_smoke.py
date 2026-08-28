@@ -5,8 +5,9 @@ audio-note clipping, local extractive summarization, docx + pptx building --
 with only the Whisper model call patched out (``transcribe_local`` returns fixed
 segments so no model download is needed).
 
-This is the primary regression guard for the pipeline; the mirrored logic in
-``video2doc/src/*`` has no equivalent automated test.
+This is the fast primary regression guard for the pipeline;
+``video2notes/tests/test_pipeline_smoke.py`` covers the same path through the
+API + workers + DB + storage.
 """
 
 from unittest.mock import patch
