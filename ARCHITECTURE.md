@@ -22,12 +22,12 @@ Word/PowerPoint documents.
 
 > **Migration in progress.** The pipeline is being consolidated into a single
 > importable library, `packages/core` (`v2d_core`), shared by this project and
-> `video2notes` instead of the two hand-mirrored copies. `main.py` (the CLI)
-> now runs entirely on `v2d_core`; `app.py` (Streamlit) and the `video2notes`
-> workers still use their own copies (`src/*`, `video2notes/pipeline/*`) and are
-> next. See `packages/core/README.md`. The stage descriptions below still
-> describe the algorithms accurately — they were ported, not rewritten — but the
-> module paths for the CLI path are now under `v2d_core/`.
+> `video2notes` instead of the two hand-mirrored copies. Both `main.py` (CLI)
+> and `app.py` (Streamlit) now run entirely on `v2d_core`; `src/*` is retained
+> only until the `video2notes` workers are moved over and it can be deleted.
+> See `packages/core/README.md`. The stage descriptions below still describe the
+> algorithms accurately — they were ported, not rewritten — but for `video2doc`
+> the module paths are now under `v2d_core/` (see the map in §3).
 
 ### 1.1 Entry points
 

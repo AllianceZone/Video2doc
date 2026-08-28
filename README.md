@@ -258,13 +258,12 @@ video2doc/
 ├── config/config.yaml         # all settings live here (CLI mode)
 ├── .streamlit/config.toml     # raises upload limit to ~2GB
 ├── requirements.txt
-├── app.py                     # Streamlit UI (Run -> Review/Edit -> Export)
-├── main.py                    # CLI: reads config.yaml, drives v2d_core (single, batch, resume)
+├── app.py                     # Streamlit UI on v2d_core (Run -> Review/Edit -> Export)
+├── main.py                    # CLI on v2d_core: reads config.yaml (single, batch, resume)
 ├── input_transcripts/         # drop bring-your-own transcript files here (CLI mode)
 ├── packages/core/             # v2d_core — the pipeline library (see packages/core/README.md)
 │   └── src/v2d_core/          #   source · video · vision · audio · transcribe · sections
 │                              #   summarize · render/ · types (Notes) · config · pipeline
-├── src/                       # legacy pipeline modules — being retired in favour of v2d_core;
-│                              #   still used by app.py until the UI is migrated
+├── src/                       # legacy pipeline modules — superseded by v2d_core, pending removal
 └── output/                    # generated per-run (git-ignored)
 ```

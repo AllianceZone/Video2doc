@@ -361,7 +361,8 @@ def _add_frame_slide(slide, frame_path: Path, timestamp: float, texts: list[str]
 
 def build_frames_pptx(frame_paths: list[Path], segments: list[Segment], video_title: str,
                       output_path: Path, summary: str = "",
-                      key_points: Optional[list[str]] = None) -> Path:
+                      key_points: Optional[list[str]] = None,
+                      text_overrides: Optional[dict[str, str]] = None) -> Path:
     frame_paths = sorted(frame_paths, key=frame_start_seconds)
     prs = _new_presentation()
     _add_title_slide(prs, video_title, len(frame_paths))
@@ -371,8 +372,12 @@ def build_frames_pptx(frame_paths: list[Path], segments: list[Segment], video_ti
     for i, frame_path in enumerate(frame_paths):
         start_ts = frame_start_seconds(frame_path)
         end_ts = frame_start_seconds(frame_paths[i + 1]) if i + 1 < len(frame_paths) else start_ts + 3600
+        if text_overrides is not None and frame_path.name in text_overrides:
+            texts = [ln.strip() for ln in text_overrides[frame_path.name].splitlines() if ln.strip()]
+        else:
+            texts = _segment_texts_between(segments, start_ts, end_ts)
         slide = _blank_slide(prs)
-        _add_frame_slide(slide, frame_path, start_ts, _segment_texts_between(segments, start_ts, end_ts))
+        _add_frame_slide(slide, frame_path, start_ts, texts)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(output_path))
@@ -381,14 +386,18 @@ def build_frames_pptx(frame_paths: list[Path], segments: list[Segment], video_ti
 
 
 def build_audio_pptx(segments: list[Segment], video_title: str, output_path: Path,
-                     summary: str = "", key_points: Optional[list[str]] = None) -> Path:
+                     summary: str = "", key_points: Optional[list[str]] = None,
+                     transcript_text_override: Optional[str] = None) -> Path:
     prs = _new_presentation()
     _add_title_slide(prs, video_title, 0, kind="transcript")
     _add_summary_slide(prs, summary)
     _add_key_points_slide(prs, key_points or [])
 
-    items = [f"[{seconds_to_hhmmss(seg['start'])}]  {seg['text'].strip()}"
-             for seg in segments if seg["text"].strip()]
+    if transcript_text_override is not None:
+        items = [ln.strip() for ln in transcript_text_override.splitlines() if ln.strip()]
+    else:
+        items = [f"[{seconds_to_hhmmss(seg['start'])}]  {seg['text'].strip()}"
+                 for seg in segments if seg["text"].strip()]
     pages = _paginate_items(items, max_chars=1500, max_items=10)
     for i, page_items in enumerate(pages, 1):
         slide = _blank_slide(prs)

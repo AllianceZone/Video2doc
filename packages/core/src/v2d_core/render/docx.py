@@ -121,9 +121,12 @@ def build_sections_docx(groups: list[dict], video_title: str, output_path: Path,
 
 def build_frames_docx(frame_paths: list[Path], segments: list[Segment], video_title: str,
                       output_path: Path, image_width_inches: float = 6.0,
-                      summary: str = "", key_points: Optional[list[str]] = None) -> Path:
+                      summary: str = "", key_points: Optional[list[str]] = None,
+                      text_overrides: Optional[dict[str, str]] = None) -> Path:
     """Classic report: title/summary/key points, then for each kept frame the
-    image followed by the transcript spoken in that window."""
+    image followed by the transcript spoken in that window. ``text_overrides``
+    (``{frame_filename: text}``) replaces the derived text for those frames --
+    used by the Streamlit review/edit flow."""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Inches, Pt
@@ -153,9 +156,14 @@ def build_frames_docx(frame_paths: list[Path], segments: list[Segment], video_ti
             logger.warning(f"Could not insert image {frame_path}: {e}")
             doc.add_paragraph(f"(Image could not be inserted: {frame_path.name})")
 
-        text = " ".join(s["text"].strip() for s in _segments_in_window(segments, start_ts, end_ts)).strip()
+        if text_overrides is not None and frame_path.name in text_overrides:
+            text = text_overrides[frame_path.name]
+        else:
+            text = " ".join(
+                s["text"].strip() for s in _segments_in_window(segments, start_ts, end_ts)).strip()
         if text:
-            doc.add_paragraph(text).paragraph_format.space_after = Pt(6)
+            for line in (ln.strip() for ln in text.splitlines() if ln.strip()):
+                doc.add_paragraph(line).paragraph_format.space_after = Pt(6)
         else:
             doc.add_paragraph("(no speech detected in this interval)").paragraph_format.space_after = Pt(18)
         if i < len(frame_paths) - 1:
@@ -168,8 +176,11 @@ def build_frames_docx(frame_paths: list[Path], segments: list[Segment], video_ti
 
 
 def build_audio_docx(segments: list[Segment], video_title: str, output_path: Path,
-                     summary: str = "", key_points: Optional[list[str]] = None) -> Path:
-    """Audio-only input: title, summary, key points, full timestamped transcript."""
+                     summary: str = "", key_points: Optional[list[str]] = None,
+                     transcript_text_override: Optional[str] = None) -> Path:
+    """Audio-only input: title, summary, key points, full timestamped transcript.
+    ``transcript_text_override`` (one paragraph per line) replaces the derived
+    transcript -- used by the Streamlit review/edit flow."""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt
@@ -188,14 +199,18 @@ def build_audio_docx(segments: list[Segment], video_title: str, output_path: Pat
 
     doc.add_page_break()
     doc.add_heading("Full Transcript", level=1)
-    for seg in segments:
-        text = seg["text"].strip()
-        if not text:
-            continue
-        p = doc.add_paragraph()
-        p.add_run(f"[{seconds_to_hhmmss(seg['start'])}]  ").bold = True
-        p.add_run(text)
-        p.paragraph_format.space_after = Pt(8)
+    if transcript_text_override is not None:
+        for line in (ln.strip() for ln in transcript_text_override.splitlines() if ln.strip()):
+            doc.add_paragraph(line).paragraph_format.space_after = Pt(8)
+    else:
+        for seg in segments:
+            text = seg["text"].strip()
+            if not text:
+                continue
+            p = doc.add_paragraph()
+            p.add_run(f"[{seconds_to_hhmmss(seg['start'])}]  ").bold = True
+            p.add_run(text)
+            p.paragraph_format.space_after = Pt(8)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(output_path))

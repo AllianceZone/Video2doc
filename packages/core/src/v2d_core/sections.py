@@ -138,6 +138,21 @@ def representative_images(section: dict) -> list[Path]:
     return [frames[0], frames[-1]]
 
 
+def frame_text_map(frame_paths: list[Path], segments: list[Segment]) -> dict[str, str]:
+    """``{frame_filename: transcript spoken between this frame and the next}``.
+
+    Used by front ends that show/edit the transcript paired with each frame
+    before export (the non-sectioned report path)."""
+    frame_paths = sorted(frame_paths, key=frame_start_seconds)
+    mapping: dict[str, str] = {}
+    for i, f in enumerate(frame_paths):
+        start = frame_start_seconds(f)
+        end = frame_start_seconds(frame_paths[i + 1]) if i + 1 < len(frame_paths) else start + 3600
+        mapping[Path(f).name] = " ".join(
+            s["text"].strip() for s in _segments_in_window(segments, start, end)).strip()
+    return mapping
+
+
 def _pairwise_similarity(texts: list[str]):
     """Cosine similarity matrix over ``texts``. ``None`` on failure / not enough
     signal (callers then fall back to time-only grouping)."""

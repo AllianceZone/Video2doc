@@ -11,28 +11,47 @@ review & edit frames/text/summary -> generate & download Word/PowerPoint.
 
 import os
 import shutil
-import sys
 from pathlib import Path
 
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).parent))
+from v2d_core.audio import extract_audio_clip, extract_audio_track, is_audio_file
+from v2d_core.log import configure_logging
+from v2d_core.render import (
+    build_audio_docx,
+    build_audio_pptx,
+    build_frames_docx,
+    build_frames_pptx,
+    build_sections_docx,
+    build_sections_pptx,
+    write_transcript_files,
+)
+from v2d_core.sections import (
+    compute_sections,
+    frame_text_map,
+    group_sections_for_summary,
+    representative_images,
+)
+from v2d_core.source import resolve_source
+from v2d_core.summarize import get_summarizer, summarize_group
+from v2d_core.timecode import seconds_to_hhmmss, slugify
+from v2d_core.transcribe import (
+    full_text,
+    merge_into_sentences,
+    parse_external_transcript,
+    transcribe,
+)
+from v2d_core.video import extract_frames, get_media_duration
+from v2d_core.vision import deduplicate_frames
 
-from src.utils import setup_logging, slugify, ensure_dir, is_audio_file, seconds_to_hhmmss
-from src.downloader import resolve_video
-from src.frame_extractor import extract_frames, get_video_duration
-from src.dedup import deduplicate_frames
-from src.transcriber import transcribe, save_transcript_files
-from src.transcript_parser import load_external_transcript
-from src.text_utils import merge_into_sentences
-from src.summarizer import generate_summary
-from src.docx_builder import build_document, build_audio_document, build_chunked_document, compute_frame_text_map
-from src.pptx_builder import build_pptx, build_audio_pptx, build_chunked_pptx
-from src.semantic_chunker import compute_chunks, representative_images, group_chunks_for_summary
-from src.audio_clipper import extract_audio_clip
+
+def ensure_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
 
 st.set_page_config(page_title="video2doc", page_icon="🎬", layout="wide")
-setup_logging("INFO")
+configure_logging("INFO")
 
 # ============================================================================
 # STYLING
@@ -359,12 +378,12 @@ if st.session_state.stage == "setup":
                     with open(video_path, "wb") as f:
                         shutil.copyfileobj(uploaded_video, f, length=16 * 1024 * 1024)
                 elif resolved_source_type == "local" and video_source_value:
-                    video_path = resolve_video("local", video_source_value, video_quality, downloads_dir)
+                    video_path = resolve_source("local", video_source_value, downloads_dir, video_quality)
                 elif resolved_source_type in ("youtube", "gdrive", "zoho"):
                     if not video_source_value:
                         st.error("Please provide a URL/link.")
                         st.stop()
-                    video_path = resolve_video(resolved_source_type, video_source_value, video_quality, downloads_dir)
+                    video_path = resolve_source(resolved_source_type, video_source_value, downloads_dir, video_quality)
                 else:
                     st.error("Please provide a video (upload a file or enter a path/URL).")
                     st.stop()
@@ -407,22 +426,23 @@ if st.session_state.stage == "setup":
                     with open(ext_path, "wb") as f:
                         f.write(uploaded_transcript.getbuffer())
                     try:
-                        duration = get_video_duration(video_path)
+                        duration = get_media_duration(video_path)
                     except Exception:
                         duration = None
-                    segments = load_external_transcript(ext_path, video_duration=duration)
+                    segments = parse_external_transcript(ext_path, media_duration=duration)
                 else:
                     if engine == "api" and api_key:
                         os.environ["OPENAI_API_KEY"] = api_key
+                    audio_path = extract_audio_track(video_path, project_dir / "audio.wav")
                     segments = transcribe(
-                        video_path=video_path, work_dir=project_dir, engine=engine,
+                        audio_path, engine=engine,
                         local_model=local_model, local_device=local_device,
                         local_compute_type=local_compute_type, api_key_env="OPENAI_API_KEY",
                         api_model="whisper-1", language=language,
                     )
                 transcript_dir = ensure_dir(project_dir / "transcript")
-                transcript_paths = save_transcript_files(segments, transcript_dir, video_title)
                 merged_segments = merge_into_sentences(segments)
+                transcript_paths = write_transcript_files(merged_segments, transcript_dir, base_name="transcript")
                 status.write(f"✅ Got {len(segments)} transcript segments ({len(merged_segments)} sentences)")
 
                 summary, key_points = "", []
@@ -430,8 +450,10 @@ if st.session_state.stage == "setup":
                     status.write("Generating summary & key points...")
                     if engine == "api" and api_key:
                         os.environ["OPENAI_API_KEY"] = api_key
-                    result = generate_summary(
-                        merged_segments, method=summary_method,
+                    result = get_summarizer(
+                        summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
+                    ).summarize(
+                        full_text(merged_segments), style="narrative",
                         max_summary_sentences=max_summary_sentences, max_key_points=max_key_points,
                     )
                     summary, key_points = result["summary"], result["key_points"]
@@ -449,7 +471,7 @@ if st.session_state.stage == "setup":
                 "summary": summary,
                 "key_points": key_points,
                 "transcript_paths": transcript_paths,
-                "frame_text_map": compute_frame_text_map(kept_frames, merged_segments) if not audio_only else {},
+                "frame_text_map": frame_text_map(kept_frames, merged_segments) if not audio_only else {},
                 "included_frames": {f.name: True for f in kept_frames},
                 "full_transcript_text": "\n".join(
                     f"[{seconds_to_hhmmss(seg['start'])}] {seg['text']}" for seg in merged_segments
@@ -534,20 +556,21 @@ elif st.session_state.stage == "review":
 
         with st.spinner("Building documents..."):
             outputs = {}
+            docx_path = d["project_dir"] / "video_report.docx"
+            pptx_path = d["project_dir"] / "video_report.pptx"
+
             if d["audio_only"]:
                 final_transcript_text = st.session_state.get("edit_full_transcript", d["full_transcript_text"])
                 if gen_docx:
-                    docx_path = d["project_dir"] / "video_report.docx"
-                    build_audio_document(
-                        segments=d["segments"], video_title=d["video_title"], output_path=docx_path,
+                    build_audio_docx(
+                        d["segments"], d["video_title"], docx_path,
                         summary=final_summary, key_points=final_key_points,
                         transcript_text_override=final_transcript_text,
                     )
                     outputs["docx_path"] = docx_path
                 if gen_pptx:
-                    pptx_path = d["project_dir"] / "video_report.pptx"
                     build_audio_pptx(
-                        segments=d["segments"], video_title=d["video_title"], output_path=pptx_path,
+                        d["segments"], d["video_title"], pptx_path,
                         summary=final_summary, key_points=final_key_points,
                         transcript_text_override=final_transcript_text,
                     )
@@ -557,60 +580,58 @@ elif st.session_state.stage == "review":
                 included = [f for f in d["kept_frames"] if st.session_state.get(f"include_{f.name}", True)]
 
                 if chunking_enabled and included:
-                    chunks = compute_chunks(
+                    sections = compute_sections(
                         included, d["segments"], similarity_threshold=similarity_threshold,
                         max_chunk_seconds=max_chunk_seconds, max_frames_per_chunk=max_frames_per_chunk,
                     )
                     audio_notes_dir = ensure_dir(d["project_dir"] / "audio_notes") if generate_audio_notes else None
-                    for chunk in chunks:
-                        chunk["images"] = representative_images(chunk)
-                        chunk["transcript_text"] = " ".join(s["text"].strip() for s in chunk["segments"]).strip()
-                        chunk["audio_clip"] = (
-                            extract_audio_clip(d["video_path"], chunk["start"], chunk["end"], audio_notes_dir)
+                    for section in sections:
+                        section["images"] = representative_images(section)
+                        section["transcript_text"] = " ".join(
+                            s["text"].strip() for s in section["segments"]).strip()
+                        section["audio_clip"] = (
+                            extract_audio_clip(d["video_path"], section["start"], section["end"], audio_notes_dir)
                             if audio_notes_dir else None
                         )
 
-                    groups = group_chunks_for_summary(
-                        chunks, group_size=summary_group_size, max_group_seconds=max_summary_group_seconds,
+                    groups = group_sections_for_summary(
+                        sections, group_size=summary_group_size, max_group_seconds=max_summary_group_seconds,
                     )
+                    group_summarizer = get_summarizer(
+                        group_summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini")
                     for group in groups:
-                        cr = generate_summary(
-                            group["segments"], method=group_summary_method,
-                            max_summary_sentences=3, max_key_points=6, style="action_items",
+                        cr = summarize_group(
+                            group, group_summarizer, style="action_items",
+                            max_summary_sentences=3, max_key_points=6,
                         )
                         group["summary"], group["key_points"] = cr["summary"], cr["key_points"]
 
                     if gen_docx:
-                        docx_path = d["project_dir"] / "video_report.docx"
-                        build_chunked_document(
-                            groups=groups, video_title=d["video_title"], output_path=docx_path,
-                            image_width_inches=image_width_inches,
+                        build_sections_docx(
+                            groups, d["video_title"], docx_path,
                             overall_summary=final_summary, overall_key_points=final_key_points,
+                            image_width_inches=image_width_inches,
                         )
                         outputs["docx_path"] = docx_path
                     if gen_pptx:
-                        pptx_path = d["project_dir"] / "video_report.pptx"
-                        build_chunked_pptx(
-                            groups=groups, video_title=d["video_title"], output_path=pptx_path,
+                        build_sections_pptx(
+                            groups, d["video_title"], pptx_path,
                             overall_summary=final_summary, overall_key_points=final_key_points,
                         )
                         outputs["pptx_path"] = pptx_path
                 else:
                     text_overrides = {f.name: st.session_state.get(f"text_{f.name}", "") for f in d["kept_frames"]}
                     if gen_docx:
-                        docx_path = d["project_dir"] / "video_report.docx"
-                        build_document(
-                            frame_paths=included, segments=d["segments"], video_title=d["video_title"],
-                            output_path=docx_path, image_width_inches=image_width_inches,
-                            text_overrides=text_overrides, summary=final_summary, key_points=final_key_points,
+                        build_frames_docx(
+                            included, d["segments"], d["video_title"], docx_path,
+                            image_width_inches=image_width_inches, summary=final_summary,
+                            key_points=final_key_points, text_overrides=text_overrides,
                         )
                         outputs["docx_path"] = docx_path
                     if gen_pptx:
-                        pptx_path = d["project_dir"] / "video_report.pptx"
-                        build_pptx(
-                            frame_paths=included, segments=d["segments"], video_title=d["video_title"],
-                            output_path=pptx_path, summary=final_summary, key_points=final_key_points,
-                            text_overrides=text_overrides,
+                        build_frames_pptx(
+                            included, d["segments"], d["video_title"], pptx_path,
+                            summary=final_summary, key_points=final_key_points, text_overrides=text_overrides,
                         )
                         outputs["pptx_path"] = pptx_path
 
