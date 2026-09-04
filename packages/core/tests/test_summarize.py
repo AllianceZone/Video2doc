@@ -50,6 +50,33 @@ def test_parse_llm_json_falls_back_to_plain_text():
     assert _parse_llm_json(raw) == {"summary": raw, "key_points": []}
 
 
+def test_parse_llm_json_salvages_markdown_numbered_list():
+    """A general-purpose local model (e.g. llama3.1) ignoring the JSON
+    instruction and answering with prose + a markdown numbered list -- observed
+    in practice -- should still yield real key_points, not an empty list."""
+    raw = (
+        "Here's a summary of the training session:\n\n"
+        "1. **Material Management**: covered receipt and issue analysis.\n"
+        "2. **Stock Reports**: covered stock register reports.\n"
+        "3. **Notifications**: triggered when quantity drops.\n"
+    )
+    result = _parse_llm_json(raw)
+    assert result["key_points"] == [
+        "Material Management: covered receipt and issue analysis.",
+        "Stock Reports: covered stock register reports.",
+        "Notifications: triggered when quantity drops.",
+    ]
+    assert "Here's a summary" in result["summary"]
+    assert "**" not in result["summary"] and "**" not in "".join(result["key_points"])
+
+
+def test_parse_llm_json_salvages_dash_bullets():
+    raw = "Overview text.\n- First point\n- Second point\n"
+    result = _parse_llm_json(raw)
+    assert result["key_points"] == ["First point", "Second point"]
+    assert result["summary"] == "Overview text."
+
+
 def test_ollama_summarizer_success():
     with patch("requests.post", return_value=_fake_response(
             {"message": {"content": '{"summary": "Budget discussed.", "key_points": ["Q3 budget approved"]}'}})):

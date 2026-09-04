@@ -67,6 +67,13 @@ class Summarizer(ABC):
 LLMProvider = Summarizer
 
 
+_NO_MARKDOWN = (
+    "Do not use markdown formatting anywhere in your answer -- no **bold**, no "
+    "numbered or bulleted lists, no headings. Every key point is one plain-text "
+    "string in the key_points array, not a line in the summary."
+)
+
+
 def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_points: int) -> str:
     """Shared prompt for every LLM-backed summarizer (OpenAI, Ollama, ...)."""
     if style == "action_items":
@@ -78,8 +85,8 @@ def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_poi
             f"\"key_points\": [\"...\", ... up to {max_key_points} items]}}\n\n"
             "For key_points: prioritize concrete action items, decisions made, important facts/numbers, "
             "problems raised, or learnings -- phrased as short standalone statements a reader could act "
-            "on. Skip filler, small talk, and restatements. It's fine to return fewer key_points, even "
-            "zero, if there genuinely aren't any.\n\n"
+            f"on. Skip filler, small talk, and restatements. It's fine to return fewer key_points, even "
+            f"zero, if there genuinely aren't any. {_NO_MARKDOWN}\n\n"
             f"Transcript slice:\n{text[:60000]}"
         )
     return (
@@ -87,15 +94,44 @@ def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_poi
         "(no markdown fences, no preamble) in this exact shape: "
         f"{{\"summary\": \"a concise {max_summary_sentences}-sentence paragraph\", "
         f"\"key_points\": [\"point 1\", ... up to {max_key_points} points]}}\n\n"
+        f"{_NO_MARKDOWN}\n\n"
         f"Transcript:\n{text[:60000]}"
     )
+
+
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(\S.*\S|\S)\s*$")
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+
+
+def _strip_markdown(text: str) -> str:
+    return _BOLD_RE.sub(lambda m: m.group(1) or m.group(2), text).strip(" *_")
+
+
+def _salvage_from_prose(raw: str) -> SummaryResult:
+    """The model ignored the JSON instruction and answered in prose/markdown
+    instead -- common with smaller or general-purpose local models. Rather than
+    dumping the whole reply (headings, numbered lists and all) into one
+    "summary" blob, pull out any numbered/bulleted list as key_points and use
+    the remaining prose as the summary."""
+    items = []
+    prose_lines = []
+    for line in raw.splitlines():
+        m = _LIST_ITEM_RE.match(line)
+        if m:
+            item = _strip_markdown(m.group(1))
+            if item:
+                items.append(item)
+        else:
+            prose_lines.append(line)
+    prose = _strip_markdown("\n".join(prose_lines).strip())
+    return {"summary": prose or _strip_markdown(raw), "key_points": items}
 
 
 def _parse_llm_json(raw: str) -> SummaryResult:
     """Parse an LLM's reply into a ``SummaryResult``. Strips markdown fences and,
     if the model didn't return valid JSON at all (smaller local models are
-    noticeably less reliable at this than GPT-4o-mini), falls back to treating
-    the whole reply as the summary rather than raising."""
+    noticeably less reliable at this than GPT-4o-mini), salvages a
+    numbered/bulleted list as key_points rather than losing the structure."""
     raw = raw.strip()
     raw = re.sub(r"^```(json)?|```$", "", raw, flags=re.MULTILINE).strip()
     try:
@@ -103,11 +139,11 @@ def _parse_llm_json(raw: str) -> SummaryResult:
     except json.JSONDecodeError:
         m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
         if not m:
-            return {"summary": raw, "key_points": []}
+            return _salvage_from_prose(raw)
         try:
             data = json.loads(m.group(0))
         except json.JSONDecodeError:
-            return {"summary": raw, "key_points": []}
+            return _salvage_from_prose(raw)
     return {
         "summary": str(data.get("summary", "")).strip(),
         "key_points": [str(p).strip() for p in data.get("key_points", []) if str(p).strip()],
