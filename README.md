@@ -199,10 +199,10 @@ Tune the section grouping via `similarity_threshold` (lower = merges more
 aggressively), `max_chunk_seconds` (hard cap on section length regardless of
 topic), and `max_frames_per_chunk`. Tune the summary grouping via
 `summary_group_size` / `max_summary_group_seconds`, and `group_summary_method`
-("local" = fast/free extractive, picks existing sentences; "openai"/"auto" =
-genuinely written action items and takeaways, at the cost of an API call per
-group). Set `chunking.enabled: false` to fall back to the classic
-one-section-per-frame report instead.
+("local" = fast/free extractive, picks existing sentences; "ollama" = genuinely
+written action items via a local LLM, no API key or internet; "openai"/"auto" =
+the same via a hosted API). Set `chunking.enabled: false` to fall back to the
+classic one-section-per-frame report instead.
 
 ## Bigger local Whisper models
 
@@ -224,8 +224,24 @@ Controlled by `summarization` in the config (or the sidebar in the UI):
   `networkx`, no internet or API key required).
 - **`method: "local"`** — always use the local extractive summarizer. It picks
   the most "central" existing sentences rather than writing new ones, so
-  quality depends on how clean the underlying transcript already is.
+  quality depends on how clean the underlying transcript already is -- on a
+  conversational transcript full of short back-and-forth ("Right.", "Okay."),
+  it can rank those filler lines as "central" instead of anything substantive.
 - **`method: "openai"`** — always use OpenAI (fails if no key is set).
+- **`method: "ollama"`** — a local LLM via [Ollama](https://ollama.com):
+  genuinely written summaries and action items like OpenAI, but entirely local
+  (no API key, no internet). Install Ollama, run it, then
+  `ollama pull qwen2.5:3b` (the default -- ~2GB, a good balance of quality and
+  speed on a CPU-only laptop; try `qwen2.5:1.5b` if it's too slow, or
+  `qwen2.5:7b` if you have RAM to spare and want better quality). Set
+  `ollama_model` / `ollama_host` if you're using a different model or a
+  non-default host. Falls back to the local extractive summarizer automatically
+  if Ollama isn't reachable. In the Streamlit sidebar, picking "ollama" shows a
+  live "detected/not detected" status and a dropdown of models you've already
+  pulled.
+
+`group_summary_method` (under `chunking`, for the per-section-group takeaway
+summaries) supports the same four values.
 
 Both the Word doc and PPTX get a Summary section/slide and a Key Points
 section/slide up front, in addition to the per-frame pairing.

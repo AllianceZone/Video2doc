@@ -1,10 +1,20 @@
-"""Summarization: a small ``Summarizer`` interface with three implementations.
+"""Summarization: a small ``Summarizer`` interface with four implementations.
 
   - ``LocalTextRankSummarizer`` -- TF-IDF + cosine + PageRank over sentences.
-    No API key, no internet. Can only *select* existing sentences.
-  - ``OpenAISummarizer`` -- genuine synthesis / paraphrase via a chat model.
-  - ``AutoSummarizer`` -- OpenAI when a key is available, falling back to local
-    on any error, per call.
+    No API key, no internet, no model download. Can only *select* existing
+    sentences, so it tends to rank short filler ("Right.", "Okay.") highly on
+    conversational transcripts.
+  - ``OpenAISummarizer`` -- genuine synthesis / paraphrase via a hosted chat model.
+  - ``OllamaSummarizer`` -- genuine synthesis via a *local* LLM through Ollama
+    (https://ollama.com) -- no API key, no internet, but needs Ollama installed,
+    running, and the model pulled. Default model: ``qwen2.5:3b`` (~2GB, Ollama's
+    default Q4_K_M quantization) -- chosen for reliably following a strict
+    "respond with only this JSON shape" instruction at a size that still runs
+    acceptably on a CPU-only laptop; ``qwen2.5:1.5b`` trades quality for speed
+    on weaker machines, ``qwen2.5:7b`` trades speed for quality with more RAM.
+  - ``FallbackSummarizer`` -- wraps any of the above with a fallback (used for
+    ``"auto"`` and ``"ollama"``), so a transient failure on one group doesn't
+    sink the whole run.
 
 IMPORTANT: summarizing a tiny amount of text has nothing to compress -- every
 implementation returns an EMPTY summary below ``MIN_SENTENCES_FOR_SUMMARY``
@@ -18,7 +28,7 @@ import json
 import os
 import re
 from abc import ABC, abstractmethod
-from typing import TypedDict
+from typing import Optional, TypedDict
 
 from .log import get_logger
 from .transcribe import split_sentences
@@ -28,6 +38,9 @@ logger = get_logger("summarize")
 # Below this many sentences there usually isn't enough material to compress into
 # something meaningfully shorter -- return empty rather than restate it.
 MIN_SENTENCES_FOR_SUMMARY = 4
+
+DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
+DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 
 
 class SummaryResult(TypedDict):
@@ -52,6 +65,53 @@ class Summarizer(ABC):
 
 # Backwards-compatible alias for the old name.
 LLMProvider = Summarizer
+
+
+def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_points: int) -> str:
+    """Shared prompt for every LLM-backed summarizer (OpenAI, Ollama, ...)."""
+    if style == "action_items":
+        return (
+            "You are extracting the substance from a slice of a meeting/video transcript -- "
+            "not just restating what was said, but identifying what actually matters. "
+            "Respond with ONLY a JSON object (no markdown fences, no preamble) in this exact "
+            f"shape: {{\"summary\": \"1-2 sentence plain-language summary of what this part covers\", "
+            f"\"key_points\": [\"...\", ... up to {max_key_points} items]}}\n\n"
+            "For key_points: prioritize concrete action items, decisions made, important facts/numbers, "
+            "problems raised, or learnings -- phrased as short standalone statements a reader could act "
+            "on. Skip filler, small talk, and restatements. It's fine to return fewer key_points, even "
+            "zero, if there genuinely aren't any.\n\n"
+            f"Transcript slice:\n{text[:60000]}"
+        )
+    return (
+        "You are summarizing a transcript for a written report. Respond with ONLY a JSON object "
+        "(no markdown fences, no preamble) in this exact shape: "
+        f"{{\"summary\": \"a concise {max_summary_sentences}-sentence paragraph\", "
+        f"\"key_points\": [\"point 1\", ... up to {max_key_points} points]}}\n\n"
+        f"Transcript:\n{text[:60000]}"
+    )
+
+
+def _parse_llm_json(raw: str) -> SummaryResult:
+    """Parse an LLM's reply into a ``SummaryResult``. Strips markdown fences and,
+    if the model didn't return valid JSON at all (smaller local models are
+    noticeably less reliable at this than GPT-4o-mini), falls back to treating
+    the whole reply as the summary rather than raising."""
+    raw = raw.strip()
+    raw = re.sub(r"^```(json)?|```$", "", raw, flags=re.MULTILINE).strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+        if not m:
+            return {"summary": raw, "key_points": []}
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            return {"summary": raw, "key_points": []}
+    return {
+        "summary": str(data.get("summary", "")).strip(),
+        "key_points": [str(p).strip() for p in data.get("key_points", []) if str(p).strip()],
+    }
 
 
 class LocalTextRankSummarizer(Summarizer):
@@ -102,62 +162,111 @@ class OpenAISummarizer(Summarizer):
         if not text.strip():
             return dict(_EMPTY)
 
-        if style == "action_items":
-            prompt = (
-                "You are extracting the substance from a slice of a meeting/video transcript -- "
-                "not just restating what was said, but identifying what actually matters. "
-                "Respond with ONLY a JSON object (no markdown fences, no preamble) in this exact "
-                f"shape: {{\"summary\": \"1-2 sentence plain-language summary of what this part covers\", "
-                f"\"key_points\": [\"...\", ... up to {max_key_points} items]}}\n\n"
-                "For key_points: prioritize concrete action items, decisions made, important facts/numbers, "
-                "problems raised, or learnings -- phrased as short standalone statements a reader could act "
-                "on. Skip filler, small talk, and restatements. It's fine to return fewer key_points, even "
-                "zero, if there genuinely aren't any.\n\n"
-                f"Transcript slice:\n{text[:60000]}"
-            )
-        else:
-            prompt = (
-                "You are summarizing a transcript for a written report. Respond with ONLY a JSON object "
-                "(no markdown fences, no preamble) in this exact shape: "
-                f"{{\"summary\": \"a concise {max_summary_sentences}-sentence paragraph\", "
-                f"\"key_points\": [\"point 1\", ... up to {max_key_points} points]}}\n\n"
-                f"Transcript:\n{text[:60000]}"
-            )
-
         client = OpenAI(api_key=self.api_key)
         response = client.chat.completions.create(
-            model=self.model, messages=[{"role": "user", "content": prompt}], temperature=0.3,
+            model=self.model,
+            messages=[{"role": "user", "content": _build_prompt(text, style, max_summary_sentences, max_key_points)}],
+            temperature=0.3,
         )
-        raw = re.sub(r"^```(json)?|```$", "", response.choices[0].message.content.strip(),
-                     flags=re.MULTILINE).strip()
-        data = json.loads(raw)
-        return {
-            "summary": data.get("summary", "").strip(),
-            "key_points": [str(p).strip() for p in data.get("key_points", []) if str(p).strip()],
-        }
+        return _parse_llm_json(response.choices[0].message.content)
 
 
-class AutoSummarizer(Summarizer):
-    """OpenAI if configured, falling back to local on any failure -- per call, so
-    a transient API error on one group doesn't sink the whole run."""
+class OllamaSummarizer(Summarizer):
+    """Genuine synthesis via a local LLM served by Ollama (https://ollama.com) --
+    no API key, no internet, but Ollama must be installed, running (``ollama
+    serve``, or the desktop app), and the model pulled (``ollama pull <model>``)
+    first."""
 
-    def __init__(self, openai: OpenAISummarizer, local: LocalTextRankSummarizer):
-        self._openai = openai
-        self._local = local
+    def __init__(self, model: str = DEFAULT_OLLAMA_MODEL, host: str = DEFAULT_OLLAMA_HOST,
+                 timeout: float = 180.0):
+        self.model = model
+        self.host = host.rstrip("/")
+        self.timeout = timeout
+
+    def summarize(self, text, style="narrative", max_summary_sentences=5, max_key_points=8):
+        import requests
+
+        if not text.strip():
+            return dict(_EMPTY)
+
+        prompt = _build_prompt(text, style, max_summary_sentences, max_key_points)
+        try:
+            response = requests.post(
+                f"{self.host}/api/chat",
+                json={
+                    "model": self.model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "stream": False,
+                    "options": {"temperature": 0.3},
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+        except requests.exceptions.ConnectionError as e:
+            raise RuntimeError(
+                f"Could not reach Ollama at {self.host} -- is it running? (`ollama serve`)") from e
+        except requests.exceptions.Timeout as e:
+            raise RuntimeError(f"Ollama at {self.host} timed out after {self.timeout:.0f}s") from e
+
+        data = response.json()
+        content = (data.get("message") or {}).get("content", "")
+        if not content.strip():
+            raise RuntimeError(f"Ollama returned an empty response (model={self.model!r})")
+        return _parse_llm_json(content)
+
+
+class FallbackSummarizer(Summarizer):
+    """Try ``primary``; any failure falls back to ``fallback`` -- per call, so a
+    transient failure on one group doesn't sink the whole run."""
+
+    def __init__(self, primary: Summarizer, fallback: Summarizer, label: str = "primary"):
+        self._primary = primary
+        self._fallback = fallback
+        self._label = label
 
     def summarize(self, text, style="narrative", max_summary_sentences=5, max_key_points=8):
         try:
-            return self._openai.summarize(text, style, max_summary_sentences, max_key_points)
+            return self._primary.summarize(text, style, max_summary_sentences, max_key_points)
         except Exception as e:
-            logger.warning(f"OpenAI summarization failed ({e}); falling back to local summarizer.")
-            return self._local.summarize(text, style, max_summary_sentences, max_key_points)
+            logger.warning(f"{self._label} summarization failed ({e}); falling back to local summarizer.")
+            return self._fallback.summarize(text, style, max_summary_sentences, max_key_points)
 
 
-def get_summarizer(method: str = "auto", *, api_key: str | None = None,
-                   api_key_env: str = "OPENAI_API_KEY",
-                   openai_model: str = "gpt-4o-mini") -> Summarizer:
-    """Pick a summarizer. ``"openai"`` requires a key; ``"auto"`` uses it when
-    present and otherwise (or on error) degrades to local. An explicit
+# Backwards-compatible alias for the old, OpenAI-specific fallback wrapper.
+AutoSummarizer = FallbackSummarizer
+
+
+def ollama_available(host: str = DEFAULT_OLLAMA_HOST, timeout: float = 1.5) -> bool:
+    """Quick reachability probe -- used by front ends to show a live status hint
+    before the user commits to running the whole pipeline."""
+    try:
+        import requests
+
+        return requests.get(f"{host.rstrip('/')}/api/tags", timeout=timeout).status_code == 200
+    except Exception:
+        return False
+
+
+def list_ollama_models(host: str = DEFAULT_OLLAMA_HOST, timeout: float = 2.0) -> list[str]:
+    """Names of models already pulled locally, or ``[]`` if Ollama isn't
+    reachable / has no models yet."""
+    try:
+        import requests
+
+        response = requests.get(f"{host.rstrip('/')}/api/tags", timeout=timeout)
+        response.raise_for_status()
+        return [m["name"] for m in response.json().get("models", []) if m.get("name")]
+    except Exception:
+        return []
+
+
+def get_summarizer(method: str = "auto", *, api_key: Optional[str] = None,
+                   api_key_env: str = "OPENAI_API_KEY", openai_model: str = "gpt-4o-mini",
+                   ollama_model: str = DEFAULT_OLLAMA_MODEL,
+                   ollama_host: str = DEFAULT_OLLAMA_HOST) -> Summarizer:
+    """Pick a summarizer. ``"openai"`` requires a key; ``"ollama"`` degrades to
+    local per-call if Ollama isn't reachable; ``"auto"`` uses OpenAI when a key
+    is present and otherwise (or on error) degrades to local. An explicit
     ``api_key`` wins over the ``api_key_env`` environment variable."""
     local = LocalTextRankSummarizer()
     api_key = api_key or os.environ.get(api_key_env, "")
@@ -169,9 +278,11 @@ def get_summarizer(method: str = "auto", *, api_key: str | None = None,
             logger.warning(f"summarization method=openai but {api_key_env} is unset; using local.")
             return local
         return OpenAISummarizer(api_key=api_key, model=openai_model)
+    if method == "ollama":
+        return FallbackSummarizer(OllamaSummarizer(model=ollama_model, host=ollama_host), local, label="Ollama")
     # auto
     if api_key:
-        return AutoSummarizer(OpenAISummarizer(api_key=api_key, model=openai_model), local)
+        return FallbackSummarizer(OpenAISummarizer(api_key=api_key, model=openai_model), local, label="OpenAI")
     return local
 
 

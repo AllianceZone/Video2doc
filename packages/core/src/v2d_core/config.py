@@ -44,11 +44,15 @@ class TranscriptionConfig(BaseModel):
 
 class SummarizationConfig(BaseModel):
     enabled: bool = True
-    method: str = "auto"  # auto | local | openai
+    method: str = "auto"  # auto | local | openai | ollama
     max_summary_sentences: int = 5
     max_key_points: int = 8
     openai_model: str = "gpt-4o-mini"
     api_key_env: str = "OPENAI_API_KEY"
+    # "ollama" = a local LLM served by Ollama (https://ollama.com) -- no API key,
+    # no internet, but Ollama must be installed, running, and the model pulled.
+    ollama_model: str = "qwen2.5:3b"
+    ollama_host: str = "http://localhost:11434"
 
 
 class SectioningConfig(BaseModel):
@@ -116,6 +120,8 @@ class PipelineConfig(BaseModel):
                 max_key_points=summ.get("max_key_points", 8),
                 openai_model=summ.get("openai_model", "gpt-4o-mini"),
                 api_key_env=summ.get("api_key_env", "OPENAI_API_KEY"),
+                ollama_model=summ.get("ollama_model", "qwen2.5:3b"),
+                ollama_host=summ.get("ollama_host", "http://localhost:11434"),
             ),
             sectioning=SectioningConfig(
                 enabled=chunking.get("enabled", True),

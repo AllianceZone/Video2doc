@@ -20,7 +20,7 @@ source -> frames -> dedup -> transcribe -> merge sentences -> summarize
 | `audio.py` | extract the audio track; cut per-section clips |
 | `transcribe.py` | faster-whisper / OpenAI API / parse an external transcript; merge into sentences |
 | `sections.py` | group frames into topically-coherent sections; group sections for summaries |
-| `summarize.py` | `Summarizer` interface + local TextRank / OpenAI / `auto` |
+| `summarize.py` | `Summarizer` interface: local TextRank, OpenAI, a local LLM via Ollama, `auto` |
 | `render/` | Word, PowerPoint, and `.srt/.txt/.json` transcript renderers |
 | `types.py` | `Segment`, `Section`, `Group`, `Notes` -- the interchange model |
 | `pipeline.py` | `Stage` protocol, `RunContext`, `run_pipeline()` with resume |
@@ -31,8 +31,9 @@ source -> frames -> dedup -> transcribe -> merge sentences -> summarize
   `boto3`, you are in the wrong package.
 - **Function per stage, explicit arguments.** Config is threaded through as a
   `PipelineConfig`, never read from `os.environ` inside a stage.
-- **Never hard-fail on missing AI config.** `summarizer="auto"` and a missing
-  OpenAI key both degrade to the local extractive summarizer.
+- **Never hard-fail on missing AI config.** `summarizer="auto"`, a missing
+  OpenAI key, an unreachable Ollama host, and `summarizer="ollama"` all degrade
+  to the local extractive summarizer rather than raising.
 - **Frame filenames encode timestamps** (`frame_HH-MM-SS.jpg`) and are the join
   key between frames and transcript segments.
 

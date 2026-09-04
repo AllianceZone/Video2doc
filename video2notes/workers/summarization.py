@@ -29,11 +29,6 @@ logger = logging.getLogger("video2notes.workers.summarization")
 def process_summarization(self, video_id: str):
     settings = get_settings()
     storage = get_storage()
-    provider = get_summarizer(
-        "openai" if settings.llm_provider == "openai" else "local",
-        api_key=settings.openai_api_key,
-        openai_model=settings.openai_model,
-    )
 
     try:
         with db_session() as db:
@@ -44,6 +39,16 @@ def process_summarization(self, video_id: str):
             cfg = video.pipeline_config or {}
             media_type = video.media_type
             title = video.title or "Untitled"
+
+            # per-request llm_provider (VideoCreate/upload) overrides the server default
+            llm_provider = cfg.get("llm_provider") or settings.llm_provider
+            provider = get_summarizer(
+                llm_provider if llm_provider in ("openai", "ollama") else "local",
+                api_key=settings.openai_api_key,
+                openai_model=settings.openai_model,
+                ollama_model=settings.ollama_model,
+                ollama_host=settings.ollama_host,
+            )
 
             segment_rows = (db.query(TranscriptSegment)
                              .filter(TranscriptSegment.video_id == video_id)

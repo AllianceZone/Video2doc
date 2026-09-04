@@ -27,7 +27,7 @@ class VideoCreate(BaseModel):
     generate_audio_notes: bool = True
     summary_group_size: Optional[int] = None
     max_summary_group_seconds: Optional[float] = None
-    llm_provider: Optional[str] = None               # "local" | "openai"
+    llm_provider: Optional[str] = None               # "local" | "openai" | "ollama"
 
 
 class VideoOut(BaseModel):

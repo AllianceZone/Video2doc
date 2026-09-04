@@ -169,9 +169,14 @@ A typical client flow: `POST /videos/upload` -> poll `GET /videos/{id}` until
 
 See `.env.example` for every setting (all have working defaults). Highlights:
 
-- `LLM_PROVIDER`: `local` (free, extractive, no API key) or `openai` (needs
+- `LLM_PROVIDER`: `local` (free, extractive, no API key), `openai` (needs
   `OPENAI_API_KEY`, genuinely synthesizes summaries/action items instead of
-  just selecting existing sentences).
+  just selecting existing sentences), or `ollama` (the same genuine synthesis
+  via a local LLM -- no API key, no internet, but the worker's machine needs
+  [Ollama](https://ollama.com) installed, running, and `OLLAMA_MODEL` pulled;
+  default `qwen2.5:3b`, override `OLLAMA_HOST` if it's not on localhost. Falls
+  back to `local` automatically if unreachable). Overridable per-upload via
+  `VideoCreate.llm_provider` / the `llm_provider` upload form field.
 - `WHISPER_ENGINE` / `WHISPER_LOCAL_MODEL`: local faster-whisper (`tiny`
   through `large-v3`/`large-v3-turbo`/`distil-large-v3`) or the OpenAI API.
 - `chunk_similarity_threshold`, `chunk_max_seconds`, `summary_group_size`,

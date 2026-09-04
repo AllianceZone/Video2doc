@@ -49,9 +49,14 @@ class Settings(BaseSettings):
     local_storage_dir: str = "./local_storage"
 
     # --- LLM providers ---
-    llm_provider: str = "local"  # "local" | "openai"
+    llm_provider: str = "local"  # "local" | "openai" | "ollama"
     openai_api_key: Optional[str] = None
     openai_model: str = "gpt-4o-mini"
+    # "ollama" = a local LLM served by Ollama (https://ollama.com), reachable from
+    # wherever the worker process runs -- no API key, no internet. Falls back to
+    # "local" automatically if unreachable.
+    ollama_model: str = "qwen2.5:3b"
+    ollama_host: str = "http://localhost:11434"
 
     # --- Transcription ---
     whisper_engine: str = "local"  # "local" | "api"

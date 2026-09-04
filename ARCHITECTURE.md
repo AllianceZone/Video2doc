@@ -198,12 +198,21 @@ zero external dependencies out of the box.
 
 **Summarizer** (`v2d_core/summarize.py`) — `Summarizer` ABC with a single
 `summarize(text, style, max_summary_sentences, max_key_points)` method.
-`LocalTextRankSummarizer` (TF-IDF + PageRank extractive, no API key),
-`OpenAISummarizer` (genuine synthesis via chat completion), and `AutoSummarizer`
-(OpenAI when a key is present, per-call fallback to local on any error).
-`workers/summarization.py` builds one from `settings.llm_provider` +
-`settings.openai_api_key` via `get_summarizer(...)`, keeping the "never hard-fail
-on missing AI config" behavior.
+`LocalTextRankSummarizer` (TF-IDF + PageRank extractive, no API key, no model --
+tends to rank short filler like "Right."/"Okay." highly on conversational
+transcripts), `OpenAISummarizer` (genuine synthesis via a hosted chat model),
+`OllamaSummarizer` (genuine synthesis via a *local* LLM through
+[Ollama](https://ollama.com) — no API key, no internet, default model
+`qwen2.5:3b`; needs Ollama installed, running, and the model pulled), and
+`FallbackSummarizer` (wraps a primary summarizer with a fallback, used for both
+`"auto"` (OpenAI → local) and `"ollama"` (Ollama → local), per call, so one
+failure doesn't sink the whole run). `get_summarizer(method, ...)` builds the
+right one; `workers/summarization.py` reads the per-request
+`pipeline_config["llm_provider"]` (falling back to `settings.llm_provider`) plus
+`settings.openai_api_key` / `settings.ollama_model` / `settings.ollama_host`,
+keeping the "never hard-fail on missing AI config" behavior. `ollama_available()`
+/ `list_ollama_models()` are small reachability/discovery helpers front ends use
+to show a live status hint and populate a model picker (see `app.py`'s sidebar).
 
 ### 2.6 Deployment (`docker-compose.yml`, `Dockerfile`)
 

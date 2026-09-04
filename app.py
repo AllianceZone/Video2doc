@@ -35,7 +35,7 @@ from v2d_core.sections import (
     representative_images,
 )
 from v2d_core.source import resolve_source
-from v2d_core.summarize import get_summarizer, summarize_group
+from v2d_core.summarize import get_summarizer, list_ollama_models, ollama_available, summarize_group
 from v2d_core.timecode import seconds_to_hhmmss, slugify
 from v2d_core.transcribe import (
     full_text,
@@ -51,6 +51,28 @@ from v2d_core.vision import deduplicate_frames
 def ensure_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _ollama_picker(key_prefix: str, default_model: str = "qwen2.5:3b"):
+    """Host + model widgets for a summarizer set to 'ollama', with a live
+    reachability check so the user isn't left guessing why it fell back to the
+    local summarizer. Returns (model, host)."""
+    host = st.text_input("Ollama host", value="http://localhost:11434", key=f"{key_prefix}_ollama_host")
+    if ollama_available(host):
+        models = list_ollama_models(host)
+        st.caption(f"✅ Ollama detected" + (f" · {len(models)} model(s) pulled" if models else ""))
+    else:
+        models = []
+        st.caption(
+            "⚠️ Ollama not detected at this host — install from https://ollama.com, run it, then "
+            f"`ollama pull {default_model}`. Falls back to the local extractive summarizer if unreachable."
+        )
+    if models:
+        default_idx = models.index(default_model) if default_model in models else 0
+        model = st.selectbox("Ollama model", models, index=default_idx, key=f"{key_prefix}_ollama_model")
+    else:
+        model = st.text_input("Ollama model", value=default_model, key=f"{key_prefix}_ollama_model_txt")
+    return model, host
 
 
 st.set_page_config(page_title="video2doc", page_icon="🎬", layout="wide")
@@ -284,8 +306,14 @@ with st.sidebar:
 
     with st.expander("✨  Overall summary & key points", expanded=True):
         summarize_enabled = st.checkbox("Generate summary + key points", value=True)
-        summary_method = st.selectbox("Method", ["auto", "local", "openai"], index=0,
-                                       help="auto = OpenAI if a key is available, else local")
+        summary_method = st.selectbox(
+            "Method", ["auto", "local", "openai", "ollama"], index=0,
+            help="auto = OpenAI if a key is available, else local. ollama = a local LLM via "
+                 "Ollama -- no API key or internet, genuinely writes a summary instead of just "
+                 "picking existing sentences.")
+        summary_ollama_model, summary_ollama_host = "qwen2.5:3b", "http://localhost:11434"
+        if summary_method == "ollama":
+            summary_ollama_model, summary_ollama_host = _ollama_picker("summary")
         max_summary_sentences = st.slider("Summary length (sentences)", 2, 10, 5)
         max_key_points = st.slider("Number of key points", 3, 15, 8)
 
@@ -314,9 +342,13 @@ with st.sidebar:
         summary_group_size = st.slider("Sections combined per takeaway summary", 2, 15, 6)
         max_summary_group_seconds = st.slider("...or max seconds per group", 30, 400, 180)
         group_summary_method = st.selectbox(
-            "Takeaway summary method", ["local", "auto", "openai"], index=0,
+            "Takeaway summary method", ["local", "auto", "openai", "ollama"], index=0,
             help="local = fast/free, extractive (picks existing sentences). openai/auto genuinely "
-                 "writes action items & takeaways, at the cost of an API call per group.")
+                 "writes action items & takeaways via a hosted API. ollama = the same, via a local "
+                 "LLM -- no API key or internet, but slower per group than local.")
+        group_ollama_model, group_ollama_host = "qwen2.5:3b", "http://localhost:11434"
+        if group_summary_method == "ollama":
+            group_ollama_model, group_ollama_host = _ollama_picker("group")
 
 # ============================================================================
 # STAGE: SETUP & RUN
@@ -535,6 +567,7 @@ if st.session_state.stage == "setup":
                         os.environ["OPENAI_API_KEY"] = api_key
                     result = get_summarizer(
                         summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
+                        ollama_model=summary_ollama_model, ollama_host=summary_ollama_host,
                     ).summarize(
                         full_text(merged_segments), style="narrative",
                         max_summary_sentences=max_summary_sentences, max_key_points=max_key_points,
@@ -682,7 +715,8 @@ elif st.session_state.stage == "review":
                         sections, group_size=summary_group_size, max_group_seconds=max_summary_group_seconds,
                     )
                     group_summarizer = get_summarizer(
-                        group_summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini")
+                        group_summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
+                        ollama_model=group_ollama_model, ollama_host=group_ollama_host)
                     for group in groups:
                         cr = summarize_group(
                             group, group_summarizer, style="action_items",
