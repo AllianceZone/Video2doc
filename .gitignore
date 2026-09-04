@@ -5,3 +5,7 @@ output/
 .env
 *.egg-info/
 _ui_uploads/
+
+# Streamlit agent skills (environment-specific symlinks, added by `streamlit skills`)
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit
