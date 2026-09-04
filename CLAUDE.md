@@ -130,6 +130,17 @@ it (`streamlit run app.py`, or `streamlit.testing.v1.AppTest`) before calling it
 - **`_ui_uploads/`, `output/`, `input_transcripts/`, `video2notes/local_storage/` are
   data directories**, not source — don't treat their contents as part of the codebase
   to review or refactor. They're git-ignored.
+- **`streamlit.testing.v1.AppTest` can crash on its own harness bug, not a real one.**
+  Adding practically any widget to `app.py`'s `setup` stage and then driving a full
+  `setup → review → done` run inside *one* `AppTest` process can raise
+  `KeyError: st.session_state has no key "$$ID-..."` / a named widget key from inside
+  `get_widget_states()` — reproduced (Streamlit 1.60) with trivial unrelated widgets,
+  regardless of type or position, as soon as two stage transitions happen in the same
+  test process. It did not reproduce testing a feature in isolation, nor as a live
+  `streamlit run` exception — real browsers only ever send state for widgets currently
+  on the page, so there's no "stale widget replay" for this to hit. If you see this
+  error, don't assume your new code is broken; verify in isolation (one stage's worth
+  of interaction per `AppTest`, or a live server) before chasing it as a real bug.
 
 ## When making changes
 
