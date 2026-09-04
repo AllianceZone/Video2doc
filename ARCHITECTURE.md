@@ -35,10 +35,15 @@ they read settings, resolve the source, call `v2d_core`, and present the result.
   - **Resume** (`pipeline.resume: true`, default on): `run_pipeline` skips a stage when
     its output already exists (`frames_raw/`, `frames_deduped/`,
     `transcript/segments.raw.json`). Delete the relevant subfolder/file to force a redo.
-- **`app.py`** — Streamlit UI. Three-stage session-state machine: `setup` → `review` →
-  `done`. Settings live in the sidebar and are passed as keyword arguments into the
-  `v2d_core` stage functions directly (not via `run_pipeline`), because the review step
-  sits *between* running the pipeline and rendering the documents (see §1.3).
+- **`app.py`** — Streamlit UI. A thin wrapper around the same two calls as `main.py` --
+  settings live in the sidebar instead of `config.yaml`, and get turned into a
+  `PipelineConfig` the same way, then `run_pipeline` + `render_documents` do the work.
+  Two-stage session state: `setup` (pick a source, tune the sidebar, click Run -- runs
+  the whole pipeline and renders the documents in one action) → `done` (download the
+  results). `RunContext.on_event` is wired to `st.status(...)` for live per-stage
+  progress. `cfg.resume` is forced `False` here (unlike the CLI) so an interactive Run
+  always reflects the settings just chosen rather than silently reusing a previous run's
+  intermediate output. See §1.3 for the "Reopen a project" panel.
 
 ### 1.2 Output layout (per run)
 
@@ -54,28 +59,7 @@ output/<video_title>/
 └── video_report.pptx
 ```
 
-### 1.3 Streamlit review/edit loop
-
-`app.py`'s `review` stage lets the user, before final export: toggle individual frames
-in/out, edit the transcript text paired with each frame (non-sectioned mode only —
-sectioned mode regenerates section text fresh from the source transcript, since
-per-frame edits don't map onto merged sections), and edit the overall summary/key
-points. Only on "Generate" does it call `v2d_core.sections` + `v2d_core.render` — the
-pipeline run and the document build are two separate steps with the review stage
-between them. `text_overrides` / `transcript_text_override` on the `v2d_core` renderers
-exist for exactly this flow. After "Generate", `app.py` also assembles and saves a
-`notes.json` for the project (mirroring what `run_pipeline` writes for the CLI), so it
-can be reopened later.
-
-Because `app.py`'s overall summary is generated at "Run" time (before sections exist —
-they're only computed at "Generate", after frame review) while `run_pipeline` computes
-sections first, `app.py` can't do the hierarchical group-summary-based overall summary
-(see §3) up front. Instead, right after the per-section-group summaries are computed at
-"Generate", it upgrades the overall summary/key points to be built from those group
-summaries *if and only if* the user left them exactly as auto-generated at Run time — a
-hand-edit is always respected as-is and never silently overwritten.
-
-### 1.4 Reopening a project to regenerate reports
+### 1.3 Reopening a project to regenerate reports
 
 The Setup screen's "Reopen a project" panel loads any `output/<name>/notes.json`
 (`v2d_core.types.Notes.load`), lets the user re-edit the overall summary/key points,
@@ -279,12 +263,13 @@ been removed.
 | Config | `config.py` (`PipelineConfig`) |
 | Orchestration + resume + progress events | `pipeline.py` (`RunContext`, `run_pipeline`, `render_documents`) |
 
-**Who calls it:** `video2doc/main.py` (CLI) and `video2doc/app.py` (Streamlit)
-build a `PipelineConfig` + `RunContext` (or call the stage functions directly for
-the review/edit flow); `video2notes/workers/*.py` call the stage functions
-between DB/storage operations. `video2notes/config.py`'s `Settings` still mirrors
-`video2doc/config/config.yaml`; the worker layer translates those into
-`v2d_core` call arguments (it does not yet build a `PipelineConfig`).
+**Who calls it:** `video2doc/main.py` (CLI) and `video2doc/app.py` (Streamlit) both
+build a `PipelineConfig` + `RunContext` and call `run_pipeline` + `render_documents`
+(`app.py`'s "Reopen a project" panel calls `render_documents` alone, against a loaded
+`Notes`, skipping the rest of the pipeline entirely); `video2notes/workers/*.py` call
+the stage functions directly between DB/storage operations. `video2notes/config.py`'s
+`Settings` still mirrors `video2doc/config/config.yaml`; the worker layer translates
+those into `v2d_core` call arguments (it does not yet build a `PipelineConfig`).
 
 `packages/core/tests/test_pipeline_smoke.py` and
 `video2notes/tests/test_pipeline_smoke.py` both exercise the full path.

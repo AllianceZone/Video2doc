@@ -5,8 +5,11 @@ Streamlit UI for video2doc.
 Run with:
     streamlit run app.py
 
-Workflow: configure in the sidebar -> run extraction/transcription/summary ->
-review & edit frames/text/summary -> generate & download Word/PowerPoint.
+Workflow: configure in the sidebar -> run the full pipeline (extraction,
+transcription, sectioning, summarization) -> download Word/PowerPoint. A thin
+wrapper around v2d_core.pipeline.run_pipeline + render_documents, same as
+main.py -- the only Streamlit-specific bits are resolving an upload to a local
+path first and turning sidebar widgets into a PipelineConfig.
 """
 
 import os
@@ -15,37 +18,24 @@ from pathlib import Path
 
 import streamlit as st
 
-from v2d_core.audio import extract_audio_clip, extract_audio_track, is_audio_file
+from v2d_core.audio import is_audio_file
 from v2d_core.config import PipelineConfig
 from v2d_core.log import configure_logging
-from v2d_core.pipeline import RunContext, render_documents
-from v2d_core.render import (
-    build_audio_docx,
-    build_audio_pptx,
-    build_frames_docx,
-    build_frames_pptx,
-    build_sections_docx,
-    build_sections_pptx,
-    write_transcript_files,
-)
-from v2d_core.sections import (
-    compute_sections,
-    frame_text_map,
-    group_sections_for_summary,
-    representative_images,
-)
+from v2d_core.pipeline import RunContext, render_documents, run_pipeline
 from v2d_core.source import resolve_source
-from v2d_core.summarize import get_summarizer, list_ollama_models, ollama_available, summarize_group
-from v2d_core.timecode import seconds_to_hhmmss, slugify
-from v2d_core.transcribe import (
-    full_text,
-    merge_into_sentences,
-    parse_external_transcript,
-    transcribe,
-)
-from v2d_core.types import Group, Notes, Section, Segment
-from v2d_core.video import extract_frames, get_media_duration
-from v2d_core.vision import deduplicate_frames
+from v2d_core.summarize import list_ollama_models, ollama_available
+from v2d_core.timecode import slugify
+from v2d_core.types import Notes
+
+_STAGE_LABELS = {
+    "resolve_source": "Resolving source",
+    "extract_frames": "Extracting frames",
+    "dedup": "Deduplicating frames",
+    "transcribe": "Transcribing",
+    "sections": "Grouping into sections & generating takeaways",
+    "summarize": "Generating overall summary",
+    "pipeline": "Finishing up",
+}
 
 
 def ensure_dir(path: Path) -> Path:
@@ -200,7 +190,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 if "stage" not in st.session_state:
-    st.session_state.stage = "setup"       # setup -> review -> done
+    st.session_state.stage = "setup"       # setup -> done
 if "data" not in st.session_state:
     st.session_state.data = {}
 
@@ -209,8 +199,8 @@ UPLOADS_DIR = ensure_dir(Path("_ui_uploads"))
 
 
 def step_indicator():
-    steps = [("Setup & Run", "setup"), ("Review & Edit", "review"), ("Export", "done")]
-    order = {"setup": 0, "review": 1, "done": 2}
+    steps = [("Setup & Run", "setup"), ("Export", "done")]
+    order = {"setup": 0, "done": 1}
     current = order[st.session_state.stage]
 
     html = '<div class="v2d-stepper">'
@@ -478,12 +468,11 @@ if st.session_state.stage == "setup":
         video_quality = st.selectbox("Max download quality (YouTube only)", ["1080p", "720p", "480p", "best"], index=0)
 
     st.write("")
-    run_clicked = st.button("▶  Run extraction, transcription & summary", type="primary", use_container_width=True)
+    run_clicked = st.button("▶  Run and generate Word & PowerPoint documents", type="primary", use_container_width=True)
 
     if run_clicked:
         try:
             with st.status("Running pipeline...", expanded=True) as status:
-                status.write("Resolving video source...")
                 downloads_dir = ensure_dir(BASE_OUT / "_downloads")
 
                 if resolved_source_type == "local" and uploaded_video is not None:
@@ -503,98 +492,91 @@ if st.session_state.stage == "setup":
                     st.error("Please provide a video (upload a file or enter a path/URL).")
                     st.stop()
 
-                status.write(f"✅ Video ready: `{video_path.name}`")
+                status.write(f"✅ Source ready: `{video_path.name}`")
                 video_title = slugify(video_path.stem)
                 project_dir = ensure_dir(BASE_OUT / video_title)
-                audio_only = is_audio_file(video_path)
 
-                kept_frames = []
-                if audio_only:
-                    status.write("🎧 Audio-only input detected — skipping frame extraction & dedup.")
-                else:
-                    status.write("Extracting frames...")
-                    raw_frames_dir = ensure_dir(project_dir / "frames_raw")
-                    raw_frames = extract_frames(
-                        video_path=video_path, output_dir=raw_frames_dir, mode=frame_mode,
-                        interval_seconds=interval_seconds, scene_threshold=scene_threshold,
-                        image_format=image_format, jpg_quality=jpg_quality,
-                    )
-                    status.write(f"✅ Extracted {len(raw_frames)} raw frames")
-
-                    status.write("Deduplicating frames...")
-                    dedup_frames_dir = ensure_dir(project_dir / "frames_deduped")
-                    kept_frames = deduplicate_frames(
-                        frame_paths=raw_frames, dedup_dir=dedup_frames_dir, enabled=dedup_enabled,
-                        hamming_threshold=hamming_threshold, blur_check=blur_check,
-                        blur_threshold=blur_threshold, blank_check=blank_check,
-                        blank_std_threshold=blank_std_threshold,
-                    )
-                    status.write(f"✅ Kept {len(kept_frames)} frames after dedup")
-
-                status.write("Getting transcript...")
+                external_transcript_path = None
                 if engine == "external":
                     if uploaded_transcript is None:
                         st.error("Please upload a transcript file.")
                         st.stop()
                     ext_dir = ensure_dir(project_dir / "external_transcript_upload")
-                    ext_path = ext_dir / uploaded_transcript.name
-                    with open(ext_path, "wb") as f:
+                    external_transcript_path = ext_dir / uploaded_transcript.name
+                    with open(external_transcript_path, "wb") as f:
                         f.write(uploaded_transcript.getbuffer())
-                    try:
-                        duration = get_media_duration(video_path)
-                    except Exception:
-                        duration = None
-                    segments = parse_external_transcript(ext_path, media_duration=duration)
-                else:
-                    if engine == "api" and api_key:
-                        os.environ["OPENAI_API_KEY"] = api_key
-                    audio_path = extract_audio_track(video_path, project_dir / "audio.wav")
-                    segments = transcribe(
-                        audio_path, engine=engine,
-                        local_model=local_model, local_device=local_device,
-                        local_compute_type=local_compute_type, api_key_env="OPENAI_API_KEY",
-                        api_model="whisper-1", language=language,
-                    )
-                transcript_dir = ensure_dir(project_dir / "transcript")
-                merged_segments = merge_into_sentences(segments)
-                transcript_paths = write_transcript_files(merged_segments, transcript_dir, base_name="transcript")
-                status.write(f"✅ Got {len(segments)} transcript segments ({len(merged_segments)} sentences)")
 
-                summary, key_points = "", []
-                if summarize_enabled:
-                    status.write("Generating summary & key points...")
-                    if engine == "api" and api_key:
-                        os.environ["OPENAI_API_KEY"] = api_key
-                    result = get_summarizer(
-                        summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
-                        ollama_model=summary_ollama_model, ollama_host=summary_ollama_host,
-                    ).summarize(
-                        full_text(merged_segments), style="narrative",
-                        max_summary_sentences=max_summary_sentences, max_key_points=max_key_points,
-                    )
-                    summary, key_points = result["summary"], result["key_points"]
-                    status.write("✅ Summary ready")
+                if engine == "api" and api_key:
+                    os.environ["OPENAI_API_KEY"] = api_key
 
-                status.update(label="Extraction complete — review below", state="complete", expanded=False)
+                cfg = PipelineConfig()
+                cfg.frame_extraction.mode = frame_mode
+                cfg.frame_extraction.interval_seconds = interval_seconds
+                cfg.frame_extraction.scene_threshold = scene_threshold
+                cfg.frame_extraction.image_format = image_format
+                cfg.frame_extraction.jpg_quality = jpg_quality
+                cfg.dedup.enabled = dedup_enabled
+                cfg.dedup.hamming_threshold = hamming_threshold
+                cfg.dedup.blur_check = blur_check
+                cfg.dedup.blur_threshold = blur_threshold
+                cfg.dedup.blank_check = blank_check
+                cfg.dedup.blank_std_threshold = blank_std_threshold
+                cfg.transcription.engine = engine
+                if local_model:
+                    cfg.transcription.local_model = local_model
+                if local_device:
+                    cfg.transcription.local_device = local_device
+                cfg.transcription.local_compute_type = local_compute_type
+                cfg.transcription.language = language
+                cfg.transcription.external_transcript_path = (
+                    str(external_transcript_path) if external_transcript_path else None)
+                cfg.summarization.enabled = summarize_enabled
+                cfg.summarization.method = summary_method
+                cfg.summarization.max_summary_sentences = max_summary_sentences
+                cfg.summarization.max_key_points = max_key_points
+                cfg.summarization.ollama_model = summary_ollama_model
+                cfg.summarization.ollama_host = summary_ollama_host
+                cfg.sectioning.enabled = chunking_enabled
+                cfg.sectioning.similarity_threshold = similarity_threshold
+                cfg.sectioning.max_chunk_seconds = max_chunk_seconds
+                cfg.sectioning.max_frames_per_chunk = max_frames_per_chunk
+                cfg.sectioning.generate_audio_notes = generate_audio_notes
+                cfg.sectioning.summary_group_size = summary_group_size
+                cfg.sectioning.max_summary_group_seconds = max_summary_group_seconds
+                cfg.sectioning.group_summary_method = group_summary_method
+                cfg.render.image_width_inches = image_width_inches
+                # An interactive Run should reflect the settings just chosen, not
+                # silently reuse a previous run's intermediate output.
+                cfg.resume = False
+
+                def _on_event(stage, evt_status, extra, _status=status):
+                    label = _STAGE_LABELS.get(stage, stage)
+                    if evt_status == "running":
+                        _status.write(f"{label}...")
+                    elif evt_status == "done":
+                        _status.write(f"✅ {label} done")
+
+                ctx = RunContext(
+                    project_dir=project_dir, source_type="local", source_ref=str(video_path),
+                    config=cfg, title=video_title, video_quality=video_quality, on_event=_on_event,
+                )
+
+                notes = run_pipeline(ctx)
+
+                formats = tuple(f for f, on in (("docx", gen_docx), ("pptx", gen_pptx)) if on)
+                outputs = render_documents(notes, ctx, formats=formats) if formats else {}
+
+                status.update(label="Done", state="complete", expanded=False)
 
             st.session_state.data = {
                 "video_title": video_title,
                 "project_dir": project_dir,
-                "video_path": video_path,
-                "audio_only": audio_only,
-                "kept_frames": kept_frames,
-                "segments": merged_segments,
-                "summary": summary,
-                "key_points": key_points,
-                "transcript_paths": transcript_paths,
-                "frame_text_map": frame_text_map(kept_frames, merged_segments) if not audio_only else {},
-                "included_frames": {f.name: True for f in kept_frames},
-                "full_transcript_text": "\n".join(
-                    f"[{seconds_to_hhmmss(seg['start'])}] {seg['text']}" for seg in merged_segments
-                ) if audio_only else "",
+                "transcript_dir": ctx.transcript_dir,
+                "notes": notes,
+                **outputs,
             }
             st.session_state.pop("reopened_project", None)
-            st.session_state.stage = "review"
+            st.session_state.stage = "done"
             st.rerun()
 
         except Exception as e:
@@ -602,224 +584,11 @@ if st.session_state.stage == "setup":
             st.exception(e)
 
 # ============================================================================
-# STAGE: REVIEW & EDIT
-# ============================================================================
-elif st.session_state.stage == "review":
-    d = st.session_state.data
-
-    col_title, col_action = st.columns([4, 1])
-    with col_title:
-        st.markdown(f'<div class="v2d-sectiontitle">🔍 Review — {d["video_title"]}</div>', unsafe_allow_html=True)
-    with col_action:
-        if st.button("↺ Start over", use_container_width=True):
-            st.session_state.stage = "setup"
-            st.session_state.data = {}
-            st.rerun()
-
-    st.markdown('<div class="v2d-card">', unsafe_allow_html=True)
-    st.markdown("**Overall summary**")
-    st.text_area("Summary", value=d["summary"], height=110,
-                 label_visibility="collapsed", key="edit_summary")
-    st.markdown("**Overall key points** (one per line)")
-    st.text_area(
-        "Key points", value="\n".join(d["key_points"]), height=130,
-        label_visibility="collapsed", key="edit_key_points",
-    )
-    st.markdown('</div>', unsafe_allow_html=True)
-
-    if d["audio_only"]:
-        st.markdown('<div class="v2d-sectiontitle">📝 Full transcript</div>', unsafe_allow_html=True)
-        st.caption("Edit freely — this is exactly what goes into the final documents.")
-        st.text_area(
-            "Full transcript", value=d["full_transcript_text"], height=400,
-            label_visibility="collapsed", key="edit_full_transcript",
-        )
-    else:
-        st.markdown(f'<div class="v2d-sectiontitle">🖼️ Frames <span class="v2d-pill">{len(d["kept_frames"])}</span></div>',
-                    unsafe_allow_html=True)
-        st.caption("Uncheck any frame you don't want in the final documents, and edit its paired "
-                   "transcript text if needed.")
-        if chunking_enabled:
-            st.info("🧩 Semantic sections mode is on: frames will be grouped into topical sections with "
-                    "takeaway summaries at export time. Include/exclude checkboxes below are respected, "
-                    "but per-frame text edits are not (each section's transcript is regenerated fresh "
-                    "from the source transcript). Turn off grouping in the sidebar to use per-frame "
-                    "text edits directly.", icon="🧩")
-
-        for frame_path in d["kept_frames"]:
-            with st.container(border=True):
-                cols = st.columns([1, 2])
-                with cols[0]:
-                    st.checkbox(
-                        frame_path.stem.replace("frame_", "⏱ "),
-                        value=d["included_frames"].get(frame_path.name, True),
-                        key=f"include_{frame_path.name}",
-                    )
-                    st.image(str(frame_path), use_container_width=True)
-                with cols[1]:
-                    st.text_area(
-                        "Transcript for this frame",
-                        value=d["frame_text_map"].get(frame_path.name, ""),
-                        height=220,
-                        key=f"text_{frame_path.name}",
-                    )
-
-    st.write("")
-    generate_clicked = st.button("▶  Generate Word & PowerPoint documents", type="primary", use_container_width=True)
-
-    if generate_clicked:
-        final_summary = st.session_state.get("edit_summary", d["summary"])
-        final_key_points = [l.strip() for l in st.session_state.get("edit_key_points", "").splitlines() if l.strip()]
-
-        with st.spinner("Building documents..."):
-            outputs = {}
-            docx_path = d["project_dir"] / "video_report.docx"
-            pptx_path = d["project_dir"] / "video_report.pptx"
-
-            if d["audio_only"]:
-                final_transcript_text = st.session_state.get("edit_full_transcript", d["full_transcript_text"])
-                if gen_docx:
-                    build_audio_docx(
-                        d["segments"], d["video_title"], docx_path,
-                        summary=final_summary, key_points=final_key_points,
-                        transcript_text_override=final_transcript_text,
-                    )
-                    outputs["docx_path"] = docx_path
-                if gen_pptx:
-                    build_audio_pptx(
-                        d["segments"], d["video_title"], pptx_path,
-                        summary=final_summary, key_points=final_key_points,
-                        transcript_text_override=final_transcript_text,
-                    )
-                    outputs["pptx_path"] = pptx_path
-                included = []
-            else:
-                included = [f for f in d["kept_frames"] if st.session_state.get(f"include_{f.name}", True)]
-
-                if chunking_enabled and included:
-                    sections = compute_sections(
-                        included, d["segments"], similarity_threshold=similarity_threshold,
-                        max_chunk_seconds=max_chunk_seconds, max_frames_per_chunk=max_frames_per_chunk,
-                    )
-                    audio_notes_dir = ensure_dir(d["project_dir"] / "audio_notes") if generate_audio_notes else None
-                    for section in sections:
-                        section["images"] = representative_images(section)
-                        section["transcript_text"] = " ".join(
-                            s["text"].strip() for s in section["segments"]).strip()
-                        section["audio_clip"] = (
-                            extract_audio_clip(d["video_path"], section["start"], section["end"], audio_notes_dir)
-                            if audio_notes_dir else None
-                        )
-
-                    groups = group_sections_for_summary(
-                        sections, group_size=summary_group_size, max_group_seconds=max_summary_group_seconds,
-                    )
-                    group_summarizer = get_summarizer(
-                        group_summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
-                        ollama_model=group_ollama_model, ollama_host=group_ollama_host)
-                    for group in groups:
-                        cr = summarize_group(
-                            group, group_summarizer, style="action_items",
-                            max_summary_sentences=3, max_key_points=6,
-                        )
-                        group["summary"], group["key_points"] = cr["summary"], cr["key_points"]
-
-                    # The overall summary was generated back at "Run" time, from the
-                    # full raw transcript, before sections existed. Now that the
-                    # (already condensed) group takeaway summaries are available,
-                    # upgrade to those as the input instead -- a few KB of clean
-                    # text beats tens of thousands of characters of raw transcript,
-                    # which is exactly where small/local models tend to drift into
-                    # markdown formatting or invented-sounding filler. Only when the
-                    # user hasn't hand-edited the summary/key points during review --
-                    # an edit is respected as-is.
-                    if summarize_enabled and final_summary == d["summary"] and final_key_points == d["key_points"]:
-                        # Each key point on its own line, not one labeled blob --
-                        # keeps the local extractive summarizer's sentence
-                        # splitter from picking a whole annotated line verbatim.
-                        group_text = "\n\n".join(
-                            "\n".join([g["summary"], *g["key_points"]]).strip()
-                            for g in groups if g.get("summary") or g.get("key_points")
-                        )
-                        if group_text.strip():
-                            overall_summarizer = get_summarizer(
-                                summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
-                                ollama_model=summary_ollama_model, ollama_host=summary_ollama_host)
-                            cr = overall_summarizer.summarize(
-                                group_text, style="narrative",
-                                max_summary_sentences=max_summary_sentences, max_key_points=max_key_points)
-                            final_summary = cr["summary"] or final_summary
-                            final_key_points = cr["key_points"] or final_key_points
-
-                    if gen_docx:
-                        build_sections_docx(
-                            groups, d["video_title"], docx_path,
-                            overall_summary=final_summary, overall_key_points=final_key_points,
-                            image_width_inches=image_width_inches,
-                        )
-                        outputs["docx_path"] = docx_path
-                    if gen_pptx:
-                        build_sections_pptx(
-                            groups, d["video_title"], pptx_path,
-                            overall_summary=final_summary, overall_key_points=final_key_points,
-                        )
-                        outputs["pptx_path"] = pptx_path
-                else:
-                    text_overrides = {f.name: st.session_state.get(f"text_{f.name}", "") for f in d["kept_frames"]}
-                    if gen_docx:
-                        build_frames_docx(
-                            included, d["segments"], d["video_title"], docx_path,
-                            image_width_inches=image_width_inches, summary=final_summary,
-                            key_points=final_key_points, text_overrides=text_overrides,
-                        )
-                        outputs["docx_path"] = docx_path
-                    if gen_pptx:
-                        build_frames_pptx(
-                            included, d["segments"], d["video_title"], pptx_path,
-                            summary=final_summary, key_points=final_key_points, text_overrides=text_overrides,
-                        )
-                        outputs["pptx_path"] = pptx_path
-
-        try:
-            notes_obj = Notes(
-                title=d["video_title"], source={"kind": "streamlit"}, audio_only=d["audio_only"],
-                summary=final_summary, key_points=final_key_points,
-                transcript=[Segment(**s) for s in d["segments"]],
-                config={"render": {"image_width_inches": image_width_inches}},
-            )
-            if not d["audio_only"] and chunking_enabled and included:
-                for group in groups:
-                    section_ids = []
-                    for section in group["sections"]:
-                        sid = f"s{len(notes_obj.sections) + 1:03d}"
-                        notes_obj.sections.append(Section(
-                            id=sid, start=section["start"], end=section["end"],
-                            representative=[Path(img).name for img in section.get("images", [])],
-                            transcript_text=section.get("transcript_text", ""),
-                            audio_clip=Path(section["audio_clip"]).name if section.get("audio_clip") else None,
-                        ))
-                        section_ids.append(sid)
-                    notes_obj.groups.append(Group(
-                        start=group["start"], end=group["end"], section_ids=section_ids,
-                        summary=group.get("summary", ""), key_points=group.get("key_points", []),
-                    ))
-            notes_obj.save(d["project_dir"] / "notes.json")
-        except Exception as e:
-            st.warning(f"Documents were generated, but notes.json could not be saved ({e}) — "
-                       "reopening this project later to regenerate won't be available.")
-
-        d["final_summary"] = final_summary
-        d["final_key_points"] = final_key_points
-        d["included_frame_paths"] = included
-        d.update(outputs)
-        st.session_state.stage = "done"
-        st.rerun()
-
-# ============================================================================
 # STAGE: DONE
 # ============================================================================
 elif st.session_state.stage == "done":
     d = st.session_state.data
+    notes: Notes = d["notes"]
 
     col_title, col_action = st.columns([4, 1])
     with col_title:
@@ -831,46 +600,45 @@ elif st.session_state.stage == "done":
             st.rerun()
 
     dl_cols = st.columns(2)
-    if "docx_path" in d:
+    if "docx" in d:
         with dl_cols[0]:
-            with open(d["docx_path"], "rb") as f:
-                st.download_button(
-                    "⬇  Download Word document (.docx)", data=f.read(), file_name=d["docx_path"].name,
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    type="primary", use_container_width=True,
-                )
-    if "pptx_path" in d:
+            st.download_button(
+                "⬇  Download Word document (.docx)", data=d["docx"].read_bytes(), file_name=d["docx"].name,
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                type="primary", use_container_width=True,
+            )
+    if "pptx" in d:
         with dl_cols[1]:
-            with open(d["pptx_path"], "rb") as f:
-                st.download_button(
-                    "⬇  Download PowerPoint deck (.pptx)", data=f.read(), file_name=d["pptx_path"].name,
-                    mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                    type="primary", use_container_width=True,
-                )
+            st.download_button(
+                "⬇  Download PowerPoint deck (.pptx)", data=d["pptx"].read_bytes(), file_name=d["pptx"].name,
+                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                type="primary", use_container_width=True,
+            )
 
     tdl_cols = st.columns(3)
     for col, fmt in zip(tdl_cols, ["json", "txt", "srt"]):
-        p = d["transcript_paths"][fmt]
-        with col:
-            st.download_button(f"⬇ Transcript (.{fmt})", data=p.read_bytes(),
-                                file_name=p.name, use_container_width=True)
+        p = d["transcript_dir"] / f"transcript.{fmt}"
+        if p.exists():
+            with col:
+                st.download_button(f"⬇ Transcript (.{fmt})", data=p.read_bytes(),
+                                    file_name=p.name, use_container_width=True)
 
     st.write("")
-    if d.get("final_summary"):
+    if notes.summary:
         st.markdown('<div class="v2d-card">', unsafe_allow_html=True)
         st.markdown("**Summary**")
-        st.write(d["final_summary"])
-        if d.get("final_key_points"):
+        st.write(notes.summary)
+        if notes.key_points:
             st.markdown("**Key points**")
-            for kp in d["final_key_points"]:
+            for kp in notes.key_points:
                 st.markdown(f"- {kp}")
         st.markdown('</div>', unsafe_allow_html=True)
 
-    if not d.get("audio_only"):
-        st.markdown(f'<div class="v2d-sectiontitle">🖼️ Frames used '
-                    f'<span class="v2d-pill">{len(d.get("included_frame_paths", []))}</span></div>',
+    if not notes.audio_only:
+        frames = sorted((d["project_dir"] / "frames_deduped").glob("frame_*"))
+        st.markdown(f'<div class="v2d-sectiontitle">🖼️ Frames <span class="v2d-pill">{len(frames)}</span></div>',
                     unsafe_allow_html=True)
         cols = st.columns(4)
-        for i, frame_path in enumerate(d.get("included_frame_paths", [])):
+        for i, frame_path in enumerate(frames):
             with cols[i % 4]:
                 st.image(str(frame_path), caption=frame_path.stem.replace("frame_", ""), use_container_width=True)

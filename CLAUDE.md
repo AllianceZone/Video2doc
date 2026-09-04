@@ -131,12 +131,15 @@ it (`streamlit run app.py`, or `streamlit.testing.v1.AppTest`) before calling it
   data directories**, not source — don't treat their contents as part of the codebase
   to review or refactor. They're git-ignored.
 - **`streamlit.testing.v1.AppTest` can crash on its own harness bug, not a real one.**
-  Adding practically any widget to `app.py`'s `setup` stage and then driving a full
-  `setup → review → done` run inside *one* `AppTest` process can raise
-  `KeyError: st.session_state has no key "$$ID-..."` / a named widget key from inside
-  `get_widget_states()` — reproduced (Streamlit 1.60) with trivial unrelated widgets,
-  regardless of type or position, as soon as two stage transitions happen in the same
-  test process. It did not reproduce testing a feature in isolation, nor as a live
+  Adding practically any widget to a stage and then driving *two or more* `st.rerun()`
+  stage transitions (e.g. `setup` → an intermediate stage → `done`) inside *one*
+  `AppTest` process can raise `KeyError: st.session_state has no key "$$ID-..."` / a
+  named widget key from inside `get_widget_states()` — reproduced (Streamlit 1.60) with
+  trivial unrelated widgets, regardless of type or position, as soon as two stage
+  transitions happen in the same test process (`app.py` is currently only two stages,
+  `setup` → `done`, i.e. one transition, so this isn't currently triggered — but watch
+  for it if a future change adds an intermediate stage back). It did not reproduce
+  testing a feature in isolation, nor as a live
   `streamlit run` exception — real browsers only ever send state for widgets currently
   on the page, so there's no "stale widget replay" for this to hit. If you see this
   error, don't assume your new code is broken; verify in isolation (one stage's worth

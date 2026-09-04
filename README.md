@@ -19,27 +19,34 @@ and key points up front.
 4. **Transcribe audio** — local **faster-whisper**, the **OpenAI Whisper API**,
    or **your own transcript file** (timestamped or plain paragraphs). Choppy
    fragments are merged into full sentences before anything downstream uses them.
-5. **Summarize** — an overall summary paragraph + bullet key points, via
-   OpenAI (if a key is available) or a local TextRank-style extractive
-   summarizer (no internet/API needed).
-6. **Group into semantic sections** — consecutive frames whose transcript is
+5. **Group into semantic sections** — consecutive frames whose transcript is
    topically similar get merged into one section instead of one entry per raw
    frame (capped by a time/frame-count limit so one long scene doesn't become
    one giant section). Each section gets: up to two representative images
    (first + last of the group), a short audio clip cut from that time window,
-   its transcript, and its own mini-summary + key point(s).
-7. **Review & edit** (Streamlit UI only) — deselect frames you don't want, edit
-   the paired transcript text (per-frame mode) or the full transcript
-   (audio-only mode), tweak the overall summary/key points, before export.
-8. **Build outputs** — a Word doc and/or a PowerPoint deck with the overall
+   its transcript, and (combined with a few neighboring sections) its own
+   takeaway summary + key points.
+6. **Summarize overall** — one summary paragraph + bullet key points for the
+   whole recording, via OpenAI, a local LLM (Ollama), or a local TextRank-style
+   extractive summarizer. Built from the section takeaway summaries when they
+   exist (a few KB of already-condensed text), falling back to the raw
+   transcript only when there are no sections (audio-only input, or
+   `chunking.enabled: false`) — see "Summary & key points" below.
+7. **Build outputs** — a Word doc and/or a PowerPoint deck with the overall
    summary/key points up front, then either the sectioned 4-part report or the
-   classic one-entry-per-frame report, depending on settings.
+   classic one-entry-per-frame report, depending on settings. The PowerPoint
+   deck is self-contained: long content spills onto extra slides rather than
+   being truncated, and backchannel filler ("Right.", "Okay.") is left out of
+   the displayed transcript bullets (the Word doc keeps the complete verbatim
+   transcript).
 
 ## Two ways to run it
 
 - **`app.py`** — a Streamlit UI: upload/link a video or audio file, tune
-  settings in the sidebar, run, **review and edit frames/text/summary**, then
-  export and download the Word doc + PowerPoint deck.
+  settings in the sidebar, click Run, then download the Word doc + PowerPoint
+  deck. A **"Reopen a project"** panel lets you revisit any previous run,
+  hand-edit its summary/key points, and regenerate the documents without
+  re-processing anything.
 - **`main.py`** — the command-line pipeline, driven entirely by `config/config.yaml`.
   Supports batch-processing a whole folder of videos/audio files and resuming
   interrupted runs.
@@ -83,11 +90,11 @@ And set `transcription.engine: "api"` in the config.
 streamlit run app.py
 ```
 
-Three steps:
+Two steps:
 1. **Setup & Run** — pick your video source, tune settings in the sidebar, click Run.
-2. **Review & Edit** — uncheck any frames you don't want, edit the transcript
-   text paired with each frame, tweak the summary/key points.
-3. **Export** — generate and download the Word doc + PowerPoint deck.
+   Runs the whole pipeline and builds the documents in one go.
+2. **Export** — download the Word doc + PowerPoint deck (and the plain
+   `.json`/`.txt`/`.srt` transcript files).
 
 **Reopen a project to regenerate its reports.** On the Setup screen, expand "📂
 Reopen a project to regenerate its reports" to pick any previous `output/<name>/`
@@ -245,14 +252,14 @@ summaries) supports the same four values.
 
 **The overall summary is built from the section-group takeaway summaries, not
 the raw transcript, whenever sections exist** (i.e. `chunking.enabled: true`
-and there's at least one section). A full transcript can run to tens of
-thousands of characters, and that's exactly where small/local models tend to
-drift into markdown formatting, chattiness, or invented-sounding filler instead
-of a clean paragraph -- a few KB of already-condensed group summaries is both
-shorter and cleaner input. Only the raw transcript is used when there are no
-sections (audio-only input, or `chunking.enabled: false`). In the Streamlit UI,
-this only replaces the overall summary/key points if you *didn't* hand-edit
-them during Review — an edit is always respected as-is.
+and there's at least one section) — in both the CLI and the Streamlit UI. A
+full transcript can run to tens of thousands of characters, and that's exactly
+where small/local models tend to drift into markdown formatting, chattiness, or
+invented-sounding filler instead of a clean paragraph -- a few KB of
+already-condensed group summaries is both shorter and cleaner input. Only the
+raw transcript is used when there are no sections (audio-only input, or
+`chunking.enabled: false`). Don't like the result? Use "Reopen a project" to
+hand-edit the summary/key points and regenerate, without re-processing anything.
 
 Both the Word doc and PPTX get a Summary section/slide and a Key Points
 section/slide up front, in addition to the per-frame pairing.
@@ -293,7 +300,7 @@ video2doc/
 ├── config/config.yaml         # all settings live here (CLI mode)
 ├── .streamlit/config.toml     # raises upload limit to ~2GB
 ├── requirements.txt
-├── app.py                     # Streamlit UI on v2d_core (Run -> Review/Edit -> Export)
+├── app.py                     # Streamlit UI on v2d_core (Run -> Export; "Reopen a project" to regenerate)
 ├── main.py                    # CLI on v2d_core: reads config.yaml (single, batch, resume)
 ├── input_transcripts/         # drop bring-your-own transcript files here (CLI mode)
 ├── packages/core/             # v2d_core — the pipeline library (see packages/core/README.md)

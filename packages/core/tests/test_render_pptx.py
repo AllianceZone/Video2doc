@@ -85,9 +85,8 @@ def test_frames_pptx_no_cross_document_reference(tmp_path, tmp_path_factory):
     frame_path = frame_dir / "frame_00-00-00.jpg"
     Image.new("RGB", (64, 64), "white").save(frame_path)
 
-    long_texts = [f"Substantive detail line number {i} about a specific topic." for i in range(15)]
-    out = build_frames_pptx([frame_path], [], "Test", tmp_path / "out.pptx", text_overrides={
-        frame_path.name: "\n".join(long_texts),
-    })
+    segments = [{"start": float(i), "end": float(i) + 0.9,
+                "text": f"Substantive detail line number {i} about a specific topic."} for i in range(15)]
+    out = build_frames_pptx([frame_path], segments, "Test", tmp_path / "out.pptx")
     text = _all_text(out)
     assert "Word doc" not in text and "see the" not in text.lower()

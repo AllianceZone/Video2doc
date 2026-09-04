@@ -262,7 +262,9 @@ def run_pipeline(ctx: RunContext) -> Notes:
 
 
 # ---------------------------------------------------------------------------
-# Rendering (kept separate: front ends run it after a review/edit step)
+# Rendering (kept separate from run_pipeline so a front end can re-render an
+# already-processed project -- edited summary, changed output formats -- from
+# its saved Notes alone, without touching the source media again)
 # ---------------------------------------------------------------------------
 
 def notes_to_render_groups(notes: Notes, frames_dir: Path,
