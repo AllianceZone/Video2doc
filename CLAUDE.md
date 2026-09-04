@@ -130,6 +130,22 @@ it (`streamlit run app.py`, or `streamlit.testing.v1.AppTest`) before calling it
 - **`_ui_uploads/`, `output/`, `input_transcripts/`, `video2notes/local_storage/` are
   data directories**, not source — don't treat their contents as part of the codebase
   to review or refactor. They're git-ignored.
+- **A running `streamlit run app.py` process does not pick up `v2d_core` edits.**
+  Streamlit reruns `app.py`'s top-level code on each interaction/save, but Python only
+  imports an already-loaded module once per process — editing
+  `packages/core/src/v2d_core/*.py` (an editable install `app.py` imports from) has no
+  effect on a server that was already running when the edit landed, even though the
+  file on disk is correct. Symptom: generated output (or an error like `ImportError:
+  cannot import name 'x'`) reflects OLD code minutes-to-hours after a fix was made.
+  Diagnose by checking the fix's commit/edit time against the output file's mtime, and
+  by importing the module fresh (`python -c "import v2d_core.render.pptx as p;
+  print(p.__file__)"`) to confirm the *installed* code is actually correct — if it is,
+  the fix is real and the running process is just stale. The only fix is a full
+  restart (Ctrl+C, then `streamlit run app.py` again) — not a code change, and not
+  re-running the pipeline from the same stale process. Same applies to `main.py` and
+  any long-lived `video2notes` worker process. **Whenever you change anything under
+  `packages/core/src/v2d_core/`, tell the user to restart their running Streamlit/CLI/
+  worker process** rather than waiting for them to notice stale output.
 - **`streamlit.testing.v1.AppTest` can crash on its own harness bug, not a real one.**
   Adding practically any widget to a stage and then driving *two or more* `st.rerun()`
   stage transitions (e.g. `setup` → an intermediate stage → `done`) inside *one*
