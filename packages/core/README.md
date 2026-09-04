@@ -5,10 +5,21 @@ that turn a recording into structured notes; every front end (CLI, local server,
 Streamlit shim, a future hosted worker) is a caller.
 
 ```
-source -> frames -> dedup -> transcribe -> merge sentences -> summarize
-                                        \-> sections -> group -> group summaries
+source -> frames -> dedup -> transcribe -> merge sentences
+                                        \-> sections -> group -> group summaries -+
+                                                                                   |
+                                        overall summary <-----------------------+
+                                                        (of the group summaries if
+                                                         any, else the raw transcript)
                                         -> render (docx / pptx / transcript files)
 ```
+
+Sections/groups are computed *before* the overall summary on purpose: when they
+exist, the overall summary is built from the group summaries (a few KB of
+already-condensed text) rather than the raw transcript (which can run to tens
+of thousands of characters) -- long-context summarization is where small/local
+models most often drift into markdown formatting, chattiness, or
+invented-sounding filler instead of a clean, faithful paragraph.
 
 ## Layout
 

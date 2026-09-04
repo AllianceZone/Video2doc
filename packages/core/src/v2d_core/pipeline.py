@@ -182,20 +182,13 @@ def run_pipeline(ctx: RunContext) -> Notes:
 
     write_transcript_files(merged, ctx.transcript_dir, base_name="transcript")
 
-    # ---- overall summary -------------------------------------------------
-    sm = cfg.summarization
-    if sm.enabled:
-        ctx.emit("summarize", "running")
-        summarizer = get_summarizer(sm.method, api_key_env=sm.api_key_env, openai_model=sm.openai_model,
-                                    ollama_model=sm.ollama_model, ollama_host=sm.ollama_host)
-        overall = summarizer.summarize(
-            full_text(merged), style="narrative",
-            max_summary_sentences=sm.max_summary_sentences, max_key_points=sm.max_key_points)
-        notes.summary, notes.key_points = overall["summary"], overall["key_points"]
-        ctx.emit("summarize", "done")
-
     # ---- sections + group summaries -----------------------------------
+    # Computed BEFORE the overall summary on purpose: when sections exist, the
+    # overall summary is built from these group summaries rather than the raw
+    # transcript (see below).
+    sm = cfg.summarization
     sec_cfg = cfg.sectioning
+    group_summary_texts: list[str] = []
     if not audio_only and sec_cfg.enabled and kept_frames:
         ctx.emit("sections", "running")
         raw_sections = compute_sections(
@@ -237,7 +230,31 @@ def run_pipeline(ctx: RunContext) -> Notes:
                 section_ids=[s["_section_id"] for s in g["sections"]],
                 summary=gr["summary"], key_points=gr["key_points"],
             ))
+            if gr["summary"] or gr["key_points"]:
+                # Each key point on its own line (not one "Key points: A; B; C"
+                # blob) so the local extractive summarizer's sentence splitter
+                # treats every point as its own candidate sentence instead of
+                # picking the whole annotated line verbatim.
+                group_summary_texts.append("\n".join([gr["summary"], *gr["key_points"]]).strip())
         ctx.emit("sections", "done", sections=len(notes.sections), groups=len(notes.groups))
+
+    # ---- overall summary -------------------------------------------------
+    # Hierarchical when section-group summaries are available: summarize THOSE
+    # (a few KB of already-condensed text) rather than the raw transcript, which
+    # can run to tens of thousands of characters. Long-context summarization is
+    # where small/local models most often drift into markdown formatting,
+    # chattiness, or invented-sounding filler instead of a clean, faithful
+    # paragraph -- condensed group summaries are both shorter and cleaner input.
+    if sm.enabled:
+        ctx.emit("summarize", "running")
+        summarizer = get_summarizer(sm.method, api_key_env=sm.api_key_env, openai_model=sm.openai_model,
+                                    ollama_model=sm.ollama_model, ollama_host=sm.ollama_host)
+        source_text = "\n\n".join(group_summary_texts) if group_summary_texts else full_text(merged)
+        overall = summarizer.summarize(
+            source_text, style="narrative",
+            max_summary_sentences=sm.max_summary_sentences, max_key_points=sm.max_key_points)
+        notes.summary, notes.key_points = overall["summary"], overall["key_points"]
+        ctx.emit("summarize", "done")
 
     notes.save(ctx.project_dir / "notes.json")
     ctx.emit("pipeline", "done")

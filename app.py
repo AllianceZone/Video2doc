@@ -724,6 +724,33 @@ elif st.session_state.stage == "review":
                         )
                         group["summary"], group["key_points"] = cr["summary"], cr["key_points"]
 
+                    # The overall summary was generated back at "Run" time, from the
+                    # full raw transcript, before sections existed. Now that the
+                    # (already condensed) group takeaway summaries are available,
+                    # upgrade to those as the input instead -- a few KB of clean
+                    # text beats tens of thousands of characters of raw transcript,
+                    # which is exactly where small/local models tend to drift into
+                    # markdown formatting or invented-sounding filler. Only when the
+                    # user hasn't hand-edited the summary/key points during review --
+                    # an edit is respected as-is.
+                    if summarize_enabled and final_summary == d["summary"] and final_key_points == d["key_points"]:
+                        # Each key point on its own line, not one labeled blob --
+                        # keeps the local extractive summarizer's sentence
+                        # splitter from picking a whole annotated line verbatim.
+                        group_text = "\n\n".join(
+                            "\n".join([g["summary"], *g["key_points"]]).strip()
+                            for g in groups if g.get("summary") or g.get("key_points")
+                        )
+                        if group_text.strip():
+                            overall_summarizer = get_summarizer(
+                                summary_method, api_key_env="OPENAI_API_KEY", openai_model="gpt-4o-mini",
+                                ollama_model=summary_ollama_model, ollama_host=summary_ollama_host)
+                            cr = overall_summarizer.summarize(
+                                group_text, style="narrative",
+                                max_summary_sentences=max_summary_sentences, max_key_points=max_key_points)
+                            final_summary = cr["summary"] or final_summary
+                            final_key_points = cr["key_points"] or final_key_points
+
                     if gen_docx:
                         build_sections_docx(
                             groups, d["video_title"], docx_path,

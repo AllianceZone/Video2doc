@@ -67,6 +67,14 @@ exist for exactly this flow. After "Generate", `app.py` also assembles and saves
 `notes.json` for the project (mirroring what `run_pipeline` writes for the CLI), so it
 can be reopened later.
 
+Because `app.py`'s overall summary is generated at "Run" time (before sections exist —
+they're only computed at "Generate", after frame review) while `run_pipeline` computes
+sections first, `app.py` can't do the hierarchical group-summary-based overall summary
+(see §3) up front. Instead, right after the per-section-group summaries are computed at
+"Generate", it upgrades the overall summary/key points to be built from those group
+summaries *if and only if* the user left them exactly as auto-generated at Run time — a
+hand-edit is always respected as-is and never silently overwritten.
+
 ### 1.4 Reopening a project to regenerate reports
 
 The Setup screen's "Reopen a project" panel loads any `output/<name>/notes.json`

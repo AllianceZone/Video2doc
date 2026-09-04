@@ -243,6 +243,17 @@ Controlled by `summarization` in the config (or the sidebar in the UI):
 `group_summary_method` (under `chunking`, for the per-section-group takeaway
 summaries) supports the same four values.
 
+**The overall summary is built from the section-group takeaway summaries, not
+the raw transcript, whenever sections exist** (i.e. `chunking.enabled: true`
+and there's at least one section). A full transcript can run to tens of
+thousands of characters, and that's exactly where small/local models tend to
+drift into markdown formatting, chattiness, or invented-sounding filler instead
+of a clean paragraph -- a few KB of already-condensed group summaries is both
+shorter and cleaner input. Only the raw transcript is used when there are no
+sections (audio-only input, or `chunking.enabled: false`). In the Streamlit UI,
+this only replaces the overall summary/key points if you *didn't* hand-edit
+them during Review — an edit is always respected as-is.
+
 Both the Word doc and PPTX get a Summary section/slide and a Key Points
 section/slide up front, in addition to the per-frame pairing.
 

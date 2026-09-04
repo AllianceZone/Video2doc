@@ -93,6 +93,39 @@ def test_audio_only_pipeline(test_audio, tmp_path):
     assert out["pptx"].stat().st_size > 1000
 
 
+def test_overall_summary_uses_group_summaries_not_raw_transcript(test_video, tmp_path):
+    """When sections/groups exist, the overall summary should be built from the
+    already-condensed group summaries, not the full raw transcript -- long raw
+    transcripts are exactly where small/local models drift into markdown
+    formatting, chattiness, or invented-sounding filler (see summarize.py)."""
+    ctx = RunContext(project_dir=tmp_path / "proj", source_type="local",
+                     source_ref=str(test_video), config=_config(), title="Hierarchical Test")
+
+    from v2d_core.summarize import LocalTextRankSummarizer
+    from v2d_core.transcribe import full_text as full_text_fn
+
+    original = LocalTextRankSummarizer.summarize
+    calls: list = []
+
+    def recording_summarize(self, text, *args, **kwargs):
+        calls.append(text)
+        return original(self, text, *args, **kwargs)
+
+    with patch("v2d_core.transcribe.transcribe_local", return_value=FAKE_SEGMENTS), \
+         patch.object(LocalTextRankSummarizer, "summarize", recording_summarize):
+        notes = run_pipeline(ctx)
+
+    assert notes.groups, "expected at least one summary group"
+    # one call per group's takeaway summary, plus one final call for the overall summary
+    assert len(calls) == len(notes.groups) + 1
+    raw_transcript_text = full_text_fn([s.to_dict() for s in notes.transcript])
+    overall_call_text = calls[-1]
+    assert overall_call_text != raw_transcript_text, \
+        "overall summary should be built from group summaries, not the raw transcript"
+    assert any(g.summary and g.summary in overall_call_text for g in notes.groups), \
+        "overall summary input should be built from the group summaries"
+
+
 def test_sections_have_no_false_silence(test_video, tmp_path):
     """The 'no speech detected' regression: with speech spanning every section,
     no section should come out with empty transcript text."""
