@@ -89,6 +89,15 @@ Three steps:
    text paired with each frame, tweak the summary/key points.
 3. **Export** — generate and download the Word doc + PowerPoint deck.
 
+**Reopen a project to regenerate its reports.** On the Setup screen, expand "📂
+Reopen a project to regenerate its reports" to pick any previous `output/<name>/`
+folder (or paste a folder path) that has a `notes.json`. Edit the summary/key
+points if you like, then **Regenerate reports** rebuilds the Word doc and
+PowerPoint deck straight from what's already on disk — no re-extraction, no
+re-transcription, no video required. Useful after tweaking a report or if a
+generated file got lost or deleted. Projects created by either the CLI or the
+Streamlit UI itself can be reopened this way.
+
 ### Option B: Command line, config-driven
 
 1. Edit `config/config.yaml`:

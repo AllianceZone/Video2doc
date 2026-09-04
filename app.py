@@ -16,7 +16,9 @@ from pathlib import Path
 import streamlit as st
 
 from v2d_core.audio import extract_audio_clip, extract_audio_track, is_audio_file
+from v2d_core.config import PipelineConfig
 from v2d_core.log import configure_logging
+from v2d_core.pipeline import RunContext, render_documents
 from v2d_core.render import (
     build_audio_docx,
     build_audio_pptx,
@@ -41,6 +43,7 @@ from v2d_core.transcribe import (
     parse_external_transcript,
     transcribe,
 )
+from v2d_core.types import Group, Notes, Section, Segment
 from v2d_core.video import extract_frames, get_media_duration
 from v2d_core.vision import deduplicate_frames
 
@@ -319,6 +322,86 @@ with st.sidebar:
 # STAGE: SETUP & RUN
 # ============================================================================
 if st.session_state.stage == "setup":
+    with st.expander("📂 Reopen a project to regenerate its reports", expanded=False):
+        st.caption("Pick a previous `output/<name>/` folder — its Word/PowerPoint files are "
+                   "rebuilt from the saved `notes.json` (no re-extraction, no re-transcription).")
+        existing_projects = sorted(
+            (p for p in BASE_OUT.iterdir() if p.is_dir() and (p / "notes.json").exists()),
+            key=lambda p: (p / "notes.json").stat().st_mtime, reverse=True,
+        ) if BASE_OUT.exists() else []
+
+        picked_path = None
+        if existing_projects:
+            picked_name = st.selectbox(
+                "Existing projects", [p.name for p in existing_projects],
+                label_visibility="collapsed", key="reopen_project_select")
+            picked_path = next(p for p in existing_projects if p.name == picked_name)
+        else:
+            st.caption("No previous projects with a `notes.json` found under `output/` yet.")
+
+        custom_folder = st.text_input(
+            "...or paste any project folder path (must contain notes.json)", key="reopen_custom_folder")
+
+        if st.button("📂 Open", key="reopen_open_btn"):
+            folder = Path(custom_folder).expanduser().resolve() if custom_folder.strip() else picked_path
+            if folder is None:
+                st.error("Pick a project above, or paste a folder path.")
+            elif not (folder / "notes.json").exists():
+                st.error(f"No notes.json found in {folder}")
+            else:
+                st.session_state.reopened_project = {
+                    "project_dir": folder, "notes": Notes.load(folder / "notes.json"),
+                }
+                st.rerun()
+
+    reopened = st.session_state.get("reopened_project")
+    if reopened:
+        r_notes, r_dir = reopened["notes"], reopened["project_dir"]
+        st.markdown('<div class="v2d-card">', unsafe_allow_html=True)
+        col_a, col_b = st.columns([5, 1])
+        with col_a:
+            st.markdown(f"**📂 {r_notes.title}**")
+            st.caption(f"`{r_dir}`")
+            kind = "audio-only" if r_notes.audio_only else f"{len(r_notes.sections)} section(s)"
+            st.caption(f"{kind} · {len(r_notes.transcript)} transcript segments")
+        with col_b:
+            if st.button("✕ Close", use_container_width=True, key="reopen_close_btn"):
+                del st.session_state.reopened_project
+                st.rerun()
+
+        r_summary = st.text_area("Summary", value=r_notes.summary, height=100, key="reopen_summary")
+        r_key_points = st.text_area(
+            "Key points (one per line)", value="\n".join(r_notes.key_points),
+            height=110, key="reopen_key_points")
+        rc1, rc2 = st.columns(2)
+        r_gen_docx = rc1.checkbox("Word document", value=True, key="reopen_gen_docx")
+        r_gen_pptx = rc2.checkbox("PowerPoint deck", value=True, key="reopen_gen_pptx")
+
+        if st.button("🔁 Regenerate reports", type="primary", use_container_width=True, key="reopen_regen_btn"):
+            r_notes.summary = r_summary
+            r_notes.key_points = [ln.strip() for ln in r_key_points.splitlines() if ln.strip()]
+            formats = tuple(f for f, on in (("docx", r_gen_docx), ("pptx", r_gen_pptx)) if on)
+            if not formats:
+                st.error("Pick at least one output format.")
+            else:
+                try:
+                    cfg = PipelineConfig(**r_notes.config) if r_notes.config else PipelineConfig()
+                except Exception:
+                    cfg = PipelineConfig()
+                ctx = RunContext(project_dir=r_dir, config=cfg, title=r_notes.title)
+                with st.spinner("Regenerating documents from the saved notes..."):
+                    outputs = render_documents(r_notes, ctx, formats=formats)
+                    r_notes.save(r_dir / "notes.json")
+                st.success("Regenerated.")
+                dl_cols = st.columns(len(outputs))
+                for col, (fmt, path) in zip(dl_cols, outputs.items()):
+                    with col:
+                        st.download_button(
+                            f"⬇ Download {fmt.upper()}", data=path.read_bytes(), file_name=path.name,
+                            use_container_width=True, key=f"reopen_dl_{fmt}",
+                        )
+        st.markdown('</div>', unsafe_allow_html=True)
+
     st.markdown('<div class="v2d-sectiontitle">📁 Input</div>', unsafe_allow_html=True)
 
     with st.container(border=True):
@@ -477,6 +560,7 @@ if st.session_state.stage == "setup":
                     f"[{seconds_to_hhmmss(seg['start'])}] {seg['text']}" for seg in merged_segments
                 ) if audio_only else "",
             }
+            st.session_state.pop("reopened_project", None)
             st.session_state.stage = "review"
             st.rerun()
 
@@ -634,6 +718,34 @@ elif st.session_state.stage == "review":
                             summary=final_summary, key_points=final_key_points, text_overrides=text_overrides,
                         )
                         outputs["pptx_path"] = pptx_path
+
+        try:
+            notes_obj = Notes(
+                title=d["video_title"], source={"kind": "streamlit"}, audio_only=d["audio_only"],
+                summary=final_summary, key_points=final_key_points,
+                transcript=[Segment(**s) for s in d["segments"]],
+                config={"render": {"image_width_inches": image_width_inches}},
+            )
+            if not d["audio_only"] and chunking_enabled and included:
+                for group in groups:
+                    section_ids = []
+                    for section in group["sections"]:
+                        sid = f"s{len(notes_obj.sections) + 1:03d}"
+                        notes_obj.sections.append(Section(
+                            id=sid, start=section["start"], end=section["end"],
+                            representative=[Path(img).name for img in section.get("images", [])],
+                            transcript_text=section.get("transcript_text", ""),
+                            audio_clip=Path(section["audio_clip"]).name if section.get("audio_clip") else None,
+                        ))
+                        section_ids.append(sid)
+                    notes_obj.groups.append(Group(
+                        start=group["start"], end=group["end"], section_ids=section_ids,
+                        summary=group.get("summary", ""), key_points=group.get("key_points", []),
+                    ))
+            notes_obj.save(d["project_dir"] / "notes.json")
+        except Exception as e:
+            st.warning(f"Documents were generated, but notes.json could not be saved ({e}) — "
+                       "reopening this project later to regenerate won't be available.")
 
         d["final_summary"] = final_summary
         d["final_key_points"] = final_key_points

@@ -63,7 +63,19 @@ per-frame edits don't map onto merged sections), and edit the overall summary/ke
 points. Only on "Generate" does it call `v2d_core.sections` + `v2d_core.render` — the
 pipeline run and the document build are two separate steps with the review stage
 between them. `text_overrides` / `transcript_text_override` on the `v2d_core` renderers
-exist for exactly this flow.
+exist for exactly this flow. After "Generate", `app.py` also assembles and saves a
+`notes.json` for the project (mirroring what `run_pipeline` writes for the CLI), so it
+can be reopened later.
+
+### 1.4 Reopening a project to regenerate reports
+
+The Setup screen's "Reopen a project" panel loads any `output/<name>/notes.json`
+(`v2d_core.types.Notes.load`), lets the user re-edit the overall summary/key points,
+and calls `v2d_core.pipeline.render_documents(notes, ctx)` directly — no source media,
+frame extraction, or transcription involved. `render_documents` alone decides the
+layout (audio-only / sectioned / per-frame) purely from what's in `notes`, which is why
+it's also the function `main.py` calls after `run_pipeline`. The edited notes are saved
+back to `notes.json` on regenerate.
 
 ---
 
