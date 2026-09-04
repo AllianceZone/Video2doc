@@ -3,9 +3,11 @@
 A standalone, UI-agnostic backend for turning video/audio into structured
 notes: transcript, semantically-grouped sections with representative frames
 and audio clips, AI summaries with key takeaways, and generated Word/PowerPoint
-documents. REST API + async job queue -- built to be driven by a web app,
-mobile app, desktop app, or the `video2doc` Streamlit tool in this repo, all
-through the same endpoints.
+documents -- the PowerPoint is self-contained (long content paginates onto
+extra slides, backchannel filler like "Right."/"Okay." is left out of the
+displayed transcript) rather than pointing back at the Word doc. REST API +
+async job queue -- built to be driven by a web app, mobile app, desktop app, or
+the `video2doc` Streamlit tool in this repo, all through the same endpoints.
 
 This is the backend counterpart to `video2doc` (the Streamlit tool one level
 up in this repo). Both now share the **same pipeline code** -- the `v2d_core`

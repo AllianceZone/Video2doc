@@ -17,7 +17,8 @@ both for the recording as a whole and for each topical section of it.
 The product exists in two forms covering two different usage patterns:
 
 - **`video2doc`** — a self-serve desktop tool (Streamlit UI + CLI) for one person to
-  process their own recordings, review/edit the output, and export.
+  process their own recordings and export a document in one run, then revisit and
+  hand-edit the summary/key points of any past run afterward without reprocessing.
 - **`video2notes`** — a backend service (REST API) for the same pipeline running
   multi-user, asynchronously, at scale, meant to sit behind a proper client application
   (web/mobile/desktop) rather than be used directly.
@@ -40,9 +41,9 @@ scenario for prioritization purposes.
 2. Support **both fully local/offline operation** (no API keys, no internet after
    download) **and higher-quality AI-assisted operation** (OpenAI-backed transcription
    and summarization) as a configuration choice, not a hard fork.
-3. Let a user **correct the machine's output** before it becomes a permanent document —
-   drop a bad frame, fix a misheard transcript line, edit the summary — rather than
-   forcing them to accept whatever the pipeline produced.
+3. Let a user **correct the machine's output** — edit the overall summary and key
+   points and regenerate, without forcing them to accept whatever the pipeline produced
+   or to reprocess the source recording to fix it.
 4. Make the **backend usable by more than one interface** — the same pipeline that
    powers the Streamlit tool should be callable by a web app, mobile app, or another
    internal tool, without re-implementing the pipeline per client.
@@ -119,27 +120,42 @@ scenario for prioritization purposes.
 ### 4.5 Summarization
 
 - Produce an **overall summary paragraph + key points list** for the whole recording.
+  When the recording has sections, this is built from the section-group takeaway
+  summaries (already condensed, a few KB) rather than the full raw transcript (which can
+  run to tens of thousands of characters for a long recording) — long-context input is
+  where small/local models most often drift into markdown formatting, chattiness, or
+  invented-sounding filler instead of a clean, faithful paragraph.
 - Produce a **"takeaway" summary + action items** for each group of several consecutive
   sections (not per-section — a lone section rarely has enough material to meaningfully
   compress) — action-item-biased phrasing distinct from the whole-recording summary's
   narrative style.
-- Support two summarization engines interchangeably via configuration: a **local,
-  no-API-key, no-internet extractive summarizer** (selects existing sentences), and an
-  **LLM-backed summarizer** (OpenAI; genuinely synthesizes/paraphrases and can identify
-  action items not phrased as standalone sentences in the source).
+- Support three summarization engines interchangeably via configuration: a **local,
+  no-API-key, no-internet extractive summarizer** (selects existing sentences); a
+  **local LLM via [Ollama](https://ollama.com)** (genuine synthesis, still no API key or
+  internet, at the cost of installing and running Ollama); and a **hosted LLM**
+  (OpenAI; genuinely synthesizes/paraphrases and can identify action items not phrased
+  as standalone sentences in the source).
 - **Never fabricate a summary from too little material** — below a minimum-sentence
   threshold, return no summary/key points for that slice rather than restating the
   handful of source sentences as if they were a compression of something larger.
-- Gracefully **fall back to the local summarizer** if the AI-backed path fails or no API
-  key is configured, rather than failing the whole run.
+- Gracefully **fall back to the local extractive summarizer** if the OpenAI- or
+  Ollama-backed path fails, is unreachable, or isn't configured, rather than failing
+  the whole run.
 
-### 4.6 Review & correction (interactive use)
+### 4.6 Review & correction
 
-- Before final export, let the user: **deselect individual frames** they don't want in
-  the output, **edit the transcript text** paired with a frame (per-frame mode) or the
-  full transcript (audio-only mode), and **edit the overall summary and key points**.
-- (Backend) allow **editing the summary/key points after the fact**, with an option to
-  regenerate the documents from the edited text.
+- Every processed recording is persisted as one structured document (`notes.json` —
+  title, summary, key points, transcript, sections, groups) alongside the source
+  assets (frames, audio track). This is the source of truth the generated documents are
+  rendered from, and it's what makes correction-after-the-fact possible without
+  re-running extraction or transcription.
+- **`video2doc`**: a **"Reopen a project"** panel lists past runs, loads one's saved
+  summary/key points for hand-editing, and regenerates the Word doc + PowerPoint deck
+  from the edit — no source media, frame extraction, or transcription involved, so it's
+  fast regardless of how long the original recording was.
+- **`video2notes`**: `PATCH /notes/{video_id}` edits the summary/key points, with an
+  option to regenerate the documents from the edited text — the same capability, over
+  the API.
 
 ### 4.7 Output generation
 
@@ -149,6 +165,12 @@ scenario for prioritization purposes.
   summary) or per-frame (image + transcript) body.
 - Word: audio note is a clickable relative-path hyperlink alongside the document.
   PowerPoint: audio note is embedded as a playable click-to-play icon on the slide.
+- The **PowerPoint deck stands on its own**: content that doesn't fit one slide
+  paginates onto continuation slides ("Key Points (2/3)") rather than being truncated
+  with a pointer back to the Word doc, and standalone backchannel filler ("Right.",
+  "Okay.", "Yes, yes, yes.") is left out of the displayed transcript bullets — a
+  sentence that merely starts with an acknowledgment but goes on to say something is
+  kept. The Word doc always carries the complete, verbatim transcript.
 - Also export the **raw transcript** in JSON/TXT/SRT alongside the generated documents.
 
 ### 4.8 Multi-user / service requirements (`video2notes` only)
@@ -193,7 +215,9 @@ scenario for prioritization purposes.
 - **Portability of generated documents.** Output docx/pptx must be genuinely
   self-contained deliverables usable outside the tool (e.g. emailed to someone without
   a functioning environment on the other end) — audio notes travel as a relative-path
-  sidecar folder for Word, or embedded directly for PowerPoint.
+  sidecar folder for Word, or embedded directly for PowerPoint; the PowerPoint never
+  truncates content with a pointer back to the Word doc, since the two are meant to be
+  handed off independently, not always together.
 
 ## 6. Out of scope / explicit non-goals (current state)
 

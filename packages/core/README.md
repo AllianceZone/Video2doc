@@ -1,8 +1,8 @@
 # v2d-core
 
 The shared pipeline library for video2doc. One implementation of the algorithms
-that turn a recording into structured notes; every front end (CLI, local server,
-Streamlit shim, a future hosted worker) is a caller.
+that turn a recording into structured notes; every front end (the CLI, the
+Streamlit UI, `video2notes`'s Celery workers) is a caller, not a copy.
 
 ```
 source -> frames -> dedup -> transcribe -> merge sentences
@@ -32,9 +32,9 @@ invented-sounding filler instead of a clean, faithful paragraph.
 | `transcribe.py` | faster-whisper / OpenAI API / parse an external transcript; merge into sentences |
 | `sections.py` | group frames into topically-coherent sections; group sections for summaries |
 | `summarize.py` | `Summarizer` interface: local TextRank, OpenAI, a local LLM via Ollama, `auto` |
-| `render/` | Word, PowerPoint, and `.srt/.txt/.json` transcript renderers |
-| `types.py` | `Segment`, `Section`, `Group`, `Notes` -- the interchange model |
-| `pipeline.py` | `Stage` protocol, `RunContext`, `run_pipeline()` with resume |
+| `render/` | Word, PowerPoint, and `.srt/.txt/.json` transcript renderers. The PPTX renderer is self-contained: long content paginates onto extra slides instead of being truncated, and backchannel filler ("Right.", "Okay.") is dropped from the displayed transcript bullets (the Word doc keeps the complete verbatim transcript) |
+| `types.py` | `Segment`, `Section`, `Group`, `Notes` -- the interchange model, serialised as a project's `notes.json` |
+| `pipeline.py` | `RunContext`, `run_pipeline()` (with resume + progress events), `render_documents()` (renders an already-processed `Notes` on its own -- e.g. to regenerate after a hand-edited summary) |
 
 ## Design rules
 
@@ -56,4 +56,7 @@ pytest packages/core/tests -v
 
 `test_pipeline_smoke.py` runs the whole pipeline for real (ffmpeg-generated
 clip, real frame extraction / dedup / sectioning / local summarization /
-docx+pptx build) with only the Whisper call mocked.
+docx+pptx build) with only the Whisper call mocked -- this is the primary
+regression guard. `test_summarize.py` and `test_render_pptx.py` separately
+unit-test the Ollama summarizer (mocked `requests`) and the PPTX renderer's
+pagination/filler-filtering, respectively.
