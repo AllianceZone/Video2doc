@@ -55,8 +55,8 @@ output/<video_title>/
 ├── audio_notes/           # per-section audio clips (sectioned mode)
 ├── transcript/            # transcript.json / .txt / .srt  (+ segments.raw.json for resume)
 ├── audio.wav              # extracted 16kHz mono track (local/api transcription)
-├── video_report.docx
-└── video_report.pptx
+├── <Video_Title>.docx     # named after notes.title (slugified) unless pinned in config
+└── <Video_Title>.pptx
 ```
 
 ### 1.3 Reopening a project to regenerate reports

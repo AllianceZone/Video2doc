@@ -66,6 +66,21 @@ def test_video_pipeline(test_video, tmp_path):
     out = render_documents(notes, ctx)
     assert out["docx"].stat().st_size > 1000
     assert out["pptx"].stat().st_size > 1000
+    # filenames default to the project's own title, not a generic "video_report"
+    assert out["docx"].name == "Smoke_Test.docx"
+    assert out["pptx"].name == "Smoke_Test.pptx"
+
+
+def test_render_documents_explicit_path_overrides_title_default(test_video, tmp_path):
+    ctx = RunContext(project_dir=tmp_path / "proj", source_type="local",
+                     source_ref=str(test_video), config=_config(), title="Some Title")
+    with patch("v2d_core.transcribe.transcribe_local", return_value=FAKE_SEGMENTS):
+        notes = run_pipeline(ctx)
+
+    custom = ctx.project_dir / "custom_name.docx"
+    out = render_documents(notes, ctx, formats=("docx",), docx_path=custom)
+    assert out["docx"] == custom
+    assert custom.exists()
 
 
 def test_video_pipeline_resume(test_video, tmp_path):

@@ -166,8 +166,11 @@ output:
   base_dir: "output"
   generate_docx: true
   generate_pptx: true
-  docx_filename: "video_report.docx"
-  pptx_filename: "video_report.pptx"
+  # Filenames default to the project's own title (e.g. "My_Recording.docx"),
+  # matching its output/ folder name. Uncomment to pin a fixed filename instead
+  # (the same name every run, regardless of source):
+  # docx_filename: "video_report.docx"
+  # pptx_filename: "video_report.pptx"
   image_width_inches: 6.0
 
   # Keep the raw (pre-dedup) frames folder too, for debugging/reference

@@ -60,10 +60,14 @@ def process_one_media(media_path: Path, cfg: dict, base_out: Path) -> dict:
     )
     rendered: dict = {}
     if formats:
+        # Filenames default to the project's own title (render_documents' own
+        # default) unless config.yaml pins an explicit docx_filename/pptx_filename.
+        docx_filename = out_cfg.get("docx_filename")
+        pptx_filename = out_cfg.get("pptx_filename")
         rendered = render_documents(
             notes, ctx, formats=formats,
-            docx_path=project_dir / out_cfg.get("docx_filename", "video_report.docx"),
-            pptx_path=project_dir / out_cfg.get("pptx_filename", "video_report.pptx"),
+            docx_path=project_dir / docx_filename if docx_filename else None,
+            pptx_path=project_dir / pptx_filename if pptx_filename else None,
         )
 
     logger.info("=" * 60)

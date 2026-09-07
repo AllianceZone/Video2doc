@@ -20,6 +20,7 @@ from v2d_core.render import (
 )
 from v2d_core.sections import group_sections_for_summary
 from v2d_core.summarize import get_summarizer, summarize_group
+from v2d_core.timecode import slugify
 from workers.common import db_session, mark_failed, set_status, temp_workdir
 
 logger = logging.getLogger("video2notes.workers.summarization")
@@ -61,9 +62,10 @@ def process_summarization(self, video_id: str):
         with db_session() as db:
             set_status(db, video_id, VideoStatus.BUILDING_DOCUMENTS.value, progress_pct=80)
 
+        base_name = slugify(title)
         with temp_workdir() as work_dir:
-            docx_path = work_dir / "video_report.docx"
-            pptx_path = work_dir / "video_report.pptx"
+            docx_path = work_dir / f"{base_name}.docx"
+            pptx_path = work_dir / f"{base_name}.pptx"
 
             if media_type == "audio":
                 build_audio_docx(segments, title, docx_path, summary=overall["summary"],
@@ -158,8 +160,8 @@ def process_summarization(self, video_id: str):
                                  encoding="utf-8")
 
             with db_session() as db:
-                docx_key = f"videos/{video_id}/documents/video_report.docx"
-                pptx_key = f"videos/{video_id}/documents/video_report.pptx"
+                docx_key = f"videos/{video_id}/documents/{base_name}.docx"
+                pptx_key = f"videos/{video_id}/documents/{base_name}.pptx"
                 storage.put_file(docx_path, docx_key)
                 storage.put_file(pptx_path, pptx_key)
                 storage.put_file(json_path, f"videos/{video_id}/documents/transcript.json")

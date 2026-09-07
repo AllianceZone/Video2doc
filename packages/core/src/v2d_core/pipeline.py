@@ -304,8 +304,9 @@ def render_documents(notes: Notes, ctx: RunContext, *, formats: "tuple[str, ...]
         build_sections_pptx,
     )
 
-    docx_path = docx_path or ctx.project_dir / "video_report.docx"
-    pptx_path = pptx_path or ctx.project_dir / "video_report.pptx"
+    base_name = slugify(notes.title) if notes.title else "video_report"
+    docx_path = docx_path or ctx.project_dir / f"{base_name}.docx"
+    pptx_path = pptx_path or ctx.project_dir / f"{base_name}.pptx"
     segments = [s.to_dict() for s in notes.transcript]
     iw = ctx.config.render.image_width_inches
     want_docx, want_pptx = "docx" in formats, "pptx" in formats

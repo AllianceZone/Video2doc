@@ -131,8 +131,10 @@ to force that stage to redo.
    - `frames_raw/` — every extracted frame, before dedup (omitted if `keep_raw_frames: false`)
    - `frames_deduped/` — the frames actually used in the output documents
    - `transcript/` — `transcript.json` / `.txt` / `.srt` (+ `segments.raw.json`, used for resume)
-   - `video_report.docx` — Word doc with summary, key points, frames + transcript
-   - `video_report.pptx` — matching PowerPoint deck
+   - `<Video_Name>.docx` — Word doc with summary, key points, frames + transcript
+     (named after the video/project title; pin a fixed name via `output.docx_filename`
+     in `config.yaml` if you'd rather every run produce the same filename)
+   - `<Video_Name>.pptx` — matching PowerPoint deck (same naming rule, `output.pptx_filename`)
 
 ## Bringing your own transcript
 
