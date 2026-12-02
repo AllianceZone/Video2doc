@@ -35,5 +35,17 @@ celery_app.conf.update(
     broker_transport_options={"visibility_timeout": 3600 * 6},
 )
 
-# Import task modules so Celery registers them on startup.
-celery_app.autodiscover_tasks(["workers"])
+# Task modules the worker imports at startup so their tasks get registered.
+# Listed explicitly rather than via autodiscover_tasks(["workers"]): that looks
+# for a `workers.tasks` module (its default related_name), which doesn't exist
+# here, so a real worker came up with zero registered tasks and dropped every
+# job as "unregistered". Eager mode (tests, CELERY_TASK_ALWAYS_EAGER) never hit
+# this because the dispatching process has already imported the task. Imported
+# at worker init, after this module finishes loading, so the workers' own
+# `from celery_app import celery_app` doesn't form an import cycle.
+celery_app.conf.include = [
+    "workers.screenshots",
+    "workers.transcription",
+    "workers.audio",
+    "workers.summarization",
+]

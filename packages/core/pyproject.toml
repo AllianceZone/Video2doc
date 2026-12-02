@@ -29,6 +29,9 @@ dependencies = [
     # transcription (CTranslate2 -- no PyTorch)
     "faster-whisper>=1.0.3",
     "openai>=1.35.0",
+    # summarization via Claude; 2.16 is the first version verified to take
+    # fallbacks="default" + output_config on beta.messages.stream
+    "anthropic>=2.16.0",
     # summarization (local extractive fallback)
     "scikit-learn>=1.4.0",
     "networkx>=3.2",

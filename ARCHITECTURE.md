@@ -36,9 +36,14 @@ they read settings, resolve the source, call `v2d_core`, and present the result.
     its output already exists (`frames_raw/`, `frames_deduped/`,
     `transcript/segments.raw.json`). Delete the relevant subfolder/file to force a redo.
 - **`app.py`** — Streamlit UI. A thin wrapper around the same two calls as `main.py` --
-  settings live in the sidebar instead of `config.yaml`, and get turned into a
+  settings live in widgets instead of `config.yaml` (the per-run choices in four
+  bordered cards on the "New report" tab -- Source, Transcript, AI summaries, Report --
+  and the fine-tuning knobs in the sidebar), and get turned into a
   `PipelineConfig` the same way, then `run_pipeline` + `render_documents` do the work.
-  Two-stage session state: `setup` (pick a source, tune the sidebar, click Run -- runs
+  The sidebar is defined first in the script so its values exist when the Generate
+  handler builds the config. Styling is the theme in `.streamlit/config.toml` plus native
+  elements (no injected CSS).
+  Two-stage session state: `setup` (pick a source and options, click Generate -- runs
   the whole pipeline and renders the documents in one action) → `done` (download the
   results). `RunContext.on_event` is wired to `st.status(...)` for live per-stage
   progress. `cfg.resume` is forced `False` here (unlike the CLI) so an interactive Run
@@ -61,7 +66,7 @@ output/<video_title>/
 
 ### 1.3 Reopening a project to regenerate reports
 
-The Setup screen's "Reopen a project" panel loads any `output/<name>/notes.json`
+The Setup screen's "Reopen a project" tab loads any `output/<name>/notes.json`
 (`v2d_core.types.Notes.load`), lets the user re-edit the overall summary/key points,
 and calls `v2d_core.pipeline.render_documents(notes, ctx)` directly — no source media,
 frame extraction, or transcription involved. `render_documents` alone decides the
@@ -193,28 +198,39 @@ zero external dependencies out of the box.
 `LocalTextRankSummarizer` (TF-IDF + PageRank extractive, no API key, no model --
 tends to rank short filler like "Right."/"Okay." highly on conversational
 transcripts), `OpenAISummarizer` (genuine synthesis via a hosted chat model),
+`ClaudeSummarizer` (genuine synthesis via Anthropic's Claude API, default
+`claude-opus-5-5`: structured outputs enforce the JSON shape, the whole text is
+sent with no 60K-character cap, effort `medium`, server-side refusal fallback
+on Opus/Sonnet models; every failure raises so the wrapper can degrade it),
 `OllamaSummarizer` (genuine synthesis via a *local* LLM through
 [Ollama](https://ollama.com) — no API key, no internet, default model
 `qwen2.5:3b`; needs Ollama installed, running, and the model pulled), and
-`FallbackSummarizer` (wraps a primary summarizer with a fallback, used for both
-`"auto"` (OpenAI → local) and `"ollama"` (Ollama → local), per call, so one
-failure doesn't sink the whole run). `get_summarizer(method, ...)` builds the
-right one; `workers/summarization.py` reads the per-request
+`FallbackSummarizer` (wraps a primary summarizer with a fallback, used for
+`"auto"` (Claude or OpenAI → local), `"claude"` (Claude → local) and `"ollama"`
+(Ollama → local), per call, so one failure doesn't sink the whole run).
+`get_summarizer(method, ...)` builds the right one; `"auto"` prefers Claude
+when an Anthropic key is set, then OpenAI, then local. `workers/summarization.py` reads the per-request
 `pipeline_config["llm_provider"]` (falling back to `settings.llm_provider`) plus
-`settings.openai_api_key` / `settings.ollama_model` / `settings.ollama_host`,
+`settings.openai_api_key` / `settings.anthropic_api_key` / `settings.claude_model` /
+`settings.ollama_model` / `settings.ollama_host`,
 keeping the "never hard-fail on missing AI config" behavior. `ollama_available()`
 / `list_ollama_models()` are small reachability/discovery helpers front ends use
-to show a live status hint and populate a model picker (see `app.py`'s sidebar).
+to show a live status hint and populate a model picker (see `app.py`'s AI summaries card).
 
 ### 2.6 Deployment (`docker-compose.yml`, `Dockerfile`)
 
-Five services: `postgres` (16-alpine), `redis` (7-alpine, Celery broker+backend),
-`minio` (S3-compatible object storage + web console on :9001), `api` (uvicorn,
-port 8000), `worker` (`celery -A celery_app worker --concurrency=2`). `api` and `worker`
-share the same image/build (`Dockerfile`: `python:3.11-slim` + `ffmpeg`/`libgl1`/
-`libglib2.0-0` for opencv) and the same environment variables; only the `command`
-differs. Both depend on the three infra services being `service_healthy` before
-starting.
+Four services: `postgres` (16-alpine), `redis` (7-alpine, Celery broker+backend),
+`api` (uvicorn, port 8000), `worker` (`celery -A celery_app worker --concurrency=2`).
+`api` and `worker` share the same image/build (`Dockerfile`: `python:3.11-slim` +
+`ffmpeg`/`libgl1`/`libglib2.0-0` for opencv) and the same environment variables;
+only the `command` differs. Both depend on the two infra services being
+`service_healthy` before starting.
+
+There is no object-storage service: MinIO stopped publishing its Docker images,
+so the stack uses `LocalStorageBackend`. Both `api` and `worker` bind-mount
+`video2notes/` at `/app` with `LOCAL_STORAGE_DIR=/app/local_storage`, so they
+share one host folder — the hand-off point between stages. Setting `S3_*` on
+both services switches to `S3StorageBackend` with no code change.
 
 The build context is the **repository root** (`docker-compose.yml` sets
 `context: ..`, `dockerfile: video2notes/Dockerfile`, with a root `.dockerignore`)

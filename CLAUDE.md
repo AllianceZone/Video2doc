@@ -13,7 +13,7 @@ transcript, AI summary, key points):
 | What it is | The pipeline library (`v2d_core`) | Single-user desktop front end | Multi-user async backend front end |
 | Interface | imported by the other two | Streamlit UI (`app.py`) or CLI (`main.py`) | REST API (FastAPI) + Celery workers |
 | State | none (takes/returns paths + objects) | Files on disk under `output/` | Postgres/SQLite + S3/MinIO/local filesystem |
-| Config | `PipelineConfig` (`config.py`) | `config/config.yaml` (CLI) or sidebar (UI) | `.env` / `Settings` + per-request overrides |
+| Config | `PipelineConfig` (`config.py`) | `config/config.yaml` (CLI) or UI widgets (main-page cards + sidebar fine-tuning) | `.env` / `Settings` + per-request overrides |
 
 **The pipeline is `v2d_core` and only `v2d_core`.** `video2doc/main.py`, `video2doc/app.py`,
 and `video2notes/workers/*.py` all import it — there is no second copy. A bug fix or
@@ -46,7 +46,8 @@ export CELERY_TASK_ALWAYS_EAGER=true        # zero-dependency local dev (SQLite 
 uvicorn main:app --reload                   # docs at /docs
 
 # OR, for real async processing:
-docker compose up --build                   # Postgres + Redis + MinIO + api + worker (build context = repo root)
+docker compose up --build                   # Postgres + Redis + api + worker (build context = repo root); local-fs storage, no MinIO
+docker compose exec api python -c "from database import init_db; init_db()"   # first run: create tables (no Alembic yet)
 ```
 
 ### Tests
@@ -82,7 +83,7 @@ it (`streamlit run app.py`, or `streamlit.testing.v1.AppTest`) before calling it
   `v2d.<module>`); front ends call `configure_logging()` once at startup. Don't add
   `print()`.
 - **Config flows through explicit parameters, not globals.** Front ends read
-  `config.yaml` / sidebar widgets / `Settings` and pass values as keyword arguments
+  `config.yaml` / UI widgets / `Settings` and pass values as keyword arguments
   (or a `PipelineConfig`) into `v2d_core` functions. When adding a new tunable, thread
   it through — don't reach for `os.environ` inside a pipeline function.
 - **Never hard-fail on missing AI/API config.** `summarization.method: "auto"` /

@@ -44,7 +44,7 @@ class TranscriptionConfig(BaseModel):
 
 class SummarizationConfig(BaseModel):
     enabled: bool = True
-    method: str = "auto"  # auto | local | openai | ollama
+    method: str = "auto"  # auto | local | openai | ollama | claude
     max_summary_sentences: int = 5
     max_key_points: int = 8
     openai_model: str = "gpt-4o-mini"
@@ -53,6 +53,10 @@ class SummarizationConfig(BaseModel):
     # no internet, but Ollama must be installed, running, and the model pulled.
     ollama_model: str = "qwen2.5:3b"
     ollama_host: str = "http://localhost:11434"
+    # "claude" = Anthropic's Claude API. "auto" also picks Claude whenever the
+    # anthropic_api_key_env variable is set (ahead of OpenAI).
+    claude_model: str = "claude-opus-5-5"
+    anthropic_api_key_env: str = "ANTHROPIC_API_KEY"
 
 
 class SectioningConfig(BaseModel):
@@ -66,7 +70,7 @@ class SectioningConfig(BaseModel):
     generate_audio_notes: bool = True
     summary_group_size: int = 6
     max_summary_group_seconds: float = 180.0
-    group_summary_method: str = "local"  # auto | local | openai
+    group_summary_method: str = "local"  # auto | local | openai | ollama | claude
     group_max_summary_sentences: int = 3
     group_max_key_points: int = 6
 
@@ -122,6 +126,8 @@ class PipelineConfig(BaseModel):
                 api_key_env=summ.get("api_key_env", "OPENAI_API_KEY"),
                 ollama_model=summ.get("ollama_model", "qwen2.5:3b"),
                 ollama_host=summ.get("ollama_host", "http://localhost:11434"),
+                claude_model=summ.get("claude_model", "claude-opus-5-5"),
+                anthropic_api_key_env=summ.get("anthropic_api_key_env", "ANTHROPIC_API_KEY"),
             ),
             sectioning=SectioningConfig(
                 enabled=chunking.get("enabled", True),

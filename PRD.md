@@ -39,8 +39,9 @@ scenario for prioritization purposes.
    organized by topic, not just a flat transcript — in one run, with no manual editing
    required to get something usable.
 2. Support **both fully local/offline operation** (no API keys, no internet after
-   download) **and higher-quality AI-assisted operation** (OpenAI-backed transcription
-   and summarization) as a configuration choice, not a hard fork.
+   download) **and higher-quality AI-assisted operation** (OpenAI Whisper API
+   transcription; Claude- or OpenAI-backed summarization) as a configuration choice,
+   not a hard fork.
 3. Let a user **correct the machine's output** — edit the overall summary and key
    points and regenerate, without forcing them to accept whatever the pipeline produced
    or to reprocess the source recording to fix it.
@@ -129,16 +130,16 @@ scenario for prioritization purposes.
   sections (not per-section — a lone section rarely has enough material to meaningfully
   compress) — action-item-biased phrasing distinct from the whole-recording summary's
   narrative style.
-- Support three summarization engines interchangeably via configuration: a **local,
-  no-API-key, no-internet extractive summarizer** (selects existing sentences); a
-  **local LLM via [Ollama](https://ollama.com)** (genuine synthesis, still no API key or
-  internet, at the cost of installing and running Ollama); and a **hosted LLM**
-  (OpenAI; genuinely synthesizes/paraphrases and can identify action items not phrased
-  as standalone sentences in the source).
+- Support three kinds of summarization engine interchangeably via configuration: a
+  **local, no-API-key, no-internet extractive summarizer** (selects existing sentences);
+  a **local LLM via [Ollama](https://ollama.com)** (genuine synthesis, still no API key
+  or internet, at the cost of installing and running Ollama); and a **hosted LLM**
+  (Anthropic's Claude or OpenAI; genuinely synthesizes/paraphrases and can identify
+  action items not phrased as standalone sentences in the source).
 - **Never fabricate a summary from too little material** — below a minimum-sentence
   threshold, return no summary/key points for that slice rather than restating the
   handful of source sentences as if they were a compression of something larger.
-- Gracefully **fall back to the local extractive summarizer** if the OpenAI- or
+- Gracefully **fall back to the local extractive summarizer** if the Claude-, OpenAI- or
   Ollama-backed path fails, is unreachable, or isn't configured, rather than failing
   the whole run.
 
@@ -149,7 +150,7 @@ scenario for prioritization purposes.
   assets (frames, audio track). This is the source of truth the generated documents are
   rendered from, and it's what makes correction-after-the-fact possible without
   re-running extraction or transcription.
-- **`video2doc`**: a **"Reopen a project"** panel lists past runs, loads one's saved
+- **`video2doc`**: a **"Reopen a project"** tab lists past runs, loads one's saved
   summary/key points for hand-editing, and regenerates the Word doc + PowerPoint deck
   from the edit — no source media, frame extraction, or transcription involved, so it's
   fast regardless of how long the original recording was.
@@ -192,13 +193,13 @@ scenario for prioritization purposes.
   direct stream or a redirect to a presigned object-storage URL.
 - Run with **zero external dependencies** for local development (SQLite + local
   filesystem + synchronous task execution) as well as **fully containerized** for
-  production-like environments (Postgres + Redis + MinIO/S3 + separately-scalable API
-  and worker containers).
+  production-like environments (Postgres + Redis + separately-scalable API and worker
+  containers, sharing either a mounted local-storage folder or an S3-compatible bucket).
 
 ## 5. Non-functional requirements
 
 - **Degrade, don't fail, on missing AI configuration.** No stage should hard-crash a run
-  solely because an OpenAI API key isn't set — every AI-assisted stage has a documented,
+  solely because an OpenAI or Anthropic API key isn't set — every AI-assisted stage has a documented,
   working local fallback.
 - **Resumability (`video2doc` CLI).** An interrupted batch/long run should not force a
   full restart — completed stages (extraction, dedup, transcription) are detected and

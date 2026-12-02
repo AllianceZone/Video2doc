@@ -42,10 +42,10 @@ and key points up front.
 
 ## Two ways to run it
 
-- **`app.py`** — a Streamlit UI: upload/link a video or audio file, tune
-  settings in the sidebar, click Run, then download the Word doc + PowerPoint
-  deck. A **"Reopen a project"** panel lets you revisit any previous run,
-  hand-edit its summary/key points, and regenerate the documents without
+- **`app.py`** — a Streamlit UI: upload/link a video or audio file, choose how
+  to transcribe and summarize, click Generate, then download the Word doc +
+  PowerPoint deck. A **"Reopen a project"** tab lets you revisit any previous
+  run, hand-edit its summary/key points, and regenerate the documents without
   re-processing anything.
 - **`main.py`** — the command-line pipeline, driven entirely by `config/config.yaml`.
   Supports batch-processing a whole folder of videos/audio files and resuming
@@ -90,14 +90,27 @@ And set `transcription.engine: "api"` in the config.
 streamlit run app.py
 ```
 
-Two steps:
-1. **Setup & Run** — pick your video source, tune settings in the sidebar, click Run.
-   Runs the whole pipeline and builds the documents in one go.
-2. **Export** — download the Word doc + PowerPoint deck (and the plain
-   `.json`/`.txt`/`.srt` transcript files).
+Layout:
+- **New report** tab — four cards, top to bottom: **Source** (upload a video
+  or audio file, a YouTube / Google Drive / Zoho WorkDrive link, or a local
+  path), **Transcript** (local Whisper, the OpenAI Whisper API, or your own
+  transcript file), **AI summaries** (method for the overall summary and for
+  the takeaway summaries, plus Claude/Ollama settings when picked), and
+  **Report** (Word / PowerPoint, topical sections, audio notes). Then
+  **Generate documents** runs the whole pipeline and builds the documents in
+  one go.
+- **Sidebar — Fine-tuning** — optional knobs with sensible defaults: frame
+  extraction, duplicate/blurry/blank frame filtering, topical-section
+  tuning, summary length and grouping, Word image width.
+- **Results** — download the Word doc + PowerPoint deck (and the plain
+  `.json`/`.txt`/`.srt` transcript files), with the summary and the kept
+  frames in tabs below.
 
-**Reopen a project to regenerate its reports.** On the Setup screen, expand "📂
-Reopen a project to regenerate its reports" to pick any previous `output/<name>/`
+The look comes from the theme in `.streamlit/config.toml` (light and dark
+variants -- switch from the app's ⋮ menu → Settings) and native Streamlit
+elements; there's no injected CSS.
+
+**Reopen a project to regenerate its reports.** On the **Reopen a project** tab, pick any previous `output/<name>/`
 folder (or paste a folder path) that has a `notes.json`. Edit the summary/key
 points if you like, then **Regenerate reports** rebuilds the Word doc and
 PowerPoint deck straight from what's already on disk — no re-extraction, no
@@ -175,7 +188,8 @@ reasonable for large files.
 
 ## Semantic sections & audio notes
 
-Controlled by `chunking` in the config (or the sidebar in the UI). On by
+Controlled by `chunking` in the config (or, in the UI, the Report card's
+toggles plus the sidebar's "Topical sections" and "Summary length & grouping"). On by
 default -- this is the "image + audio note + transcript + takeaway summary"
 report format. What it does:
 
@@ -209,13 +223,13 @@ aggressively), `max_chunk_seconds` (hard cap on section length regardless of
 topic), and `max_frames_per_chunk`. Tune the summary grouping via
 `summary_group_size` / `max_summary_group_seconds`, and `group_summary_method`
 ("local" = fast/free extractive, picks existing sentences; "ollama" = genuinely
-written action items via a local LLM, no API key or internet; "openai"/"auto" =
-the same via a hosted API). Set `chunking.enabled: false` to fall back to the
+written action items via a local LLM, no API key or internet;
+"claude"/"openai"/"auto" = the same via a hosted API, one call per group). Set `chunking.enabled: false` to fall back to the
 classic one-section-per-frame report instead.
 
 ## Bigger local Whisper models
 
-`transcription.local_model` (or the sidebar dropdown) now includes the larger
+`transcription.local_model` (or the UI's Transcript card → Model size) now includes the larger
 options: `large-v2`, `large-v3` (most accurate), `large-v3-turbo` (nearly as
 accurate, noticeably faster), and `distil-large-v3` (~6x faster than
 large-v3 with a small accuracy trade-off). Rough memory needs: tiny/base/small
@@ -225,18 +239,36 @@ caches it locally.
 
 ## Summary & key points
 
-Controlled by `summarization` in the config (or the sidebar in the UI):
+Controlled by `summarization` in the config (or the UI's AI summaries card;
+lengths are under the sidebar's "Summary length & grouping"):
 
-- **`method: "auto"`** (default) — uses OpenAI (needs `OPENAI_API_KEY`) for a
-  clean abstractive summary if a key is available, otherwise falls back to a
-  local **extractive** summarizer (TF-IDF + TextRank via `scikit-learn` +
-  `networkx`, no internet or API key required).
+- **`method: "auto"`** (default) — uses Claude if `ANTHROPIC_API_KEY` is set,
+  otherwise OpenAI if `OPENAI_API_KEY` is set, for a clean abstractive summary;
+  with neither key it uses a local **extractive** summarizer (TF-IDF + TextRank
+  via `scikit-learn` + `networkx`, no internet or API key required). A failed
+  Claude/OpenAI call also falls back to local for that call.
 - **`method: "local"`** — always use the local extractive summarizer. It picks
   the most "central" existing sentences rather than writing new ones, so
   quality depends on how clean the underlying transcript already is -- on a
   conversational transcript full of short back-and-forth ("Right.", "Okay."),
   it can rank those filler lines as "central" instead of anything substantive.
-- **`method: "openai"`** — always use OpenAI (fails if no key is set).
+- **`method: "openai"`** — always use OpenAI (`openai_model`, default
+  `gpt-4o-mini`). With no key set it logs a warning and uses local instead.
+- **`method: "claude"`** — always use Anthropic's Claude API (`claude_model`,
+  default `claude-opus-5-5`; `claude-sonnet-5-5` / `claude-haiku-5-5` are
+  cheaper and faster). Needs an API key from
+  [console.anthropic.com](https://console.anthropic.com) in `ANTHROPIC_API_KEY`
+  (or the UI's key box) -- a claude.ai chat subscription doesn't include
+  API access. Unlike the other LLM options it sends the whole transcript rather
+  than the first 60K characters, and the `{summary, key_points}` JSON shape is
+  enforced by the API (structured outputs) rather than just requested. Thinking
+  effort is `medium`. On a safety refusal, Opus/Sonnet models are retried
+  server-side on a fallback model Anthropic picks (`fallbacks: "default"`); any
+  remaining failure -- no key, network error, refusal -- falls back to the local
+  summarizer for that call. Very short text (under 4 sentences) returns an empty
+  summary without an API call. In the UI, picking "Claude" for either summary
+  level shows one "Claude (Anthropic)" panel in the AI summaries card with the
+  model and key.
 - **`method: "ollama"`** — a local LLM via [Ollama](https://ollama.com):
   genuinely written summaries and action items like OpenAI, but entirely local
   (no API key, no internet). Install Ollama, run it, then
@@ -245,12 +277,12 @@ Controlled by `summarization` in the config (or the sidebar in the UI):
   `qwen2.5:7b` if you have RAM to spare and want better quality). Set
   `ollama_model` / `ollama_host` if you're using a different model or a
   non-default host. Falls back to the local extractive summarizer automatically
-  if Ollama isn't reachable. In the Streamlit sidebar, picking "ollama" shows a
-  live "detected/not detected" status and a dropdown of models you've already
-  pulled.
+  if Ollama isn't reachable. In the UI, picking "Ollama" shows a panel in the AI
+  summaries card with a live "detected/not detected" status and a dropdown of
+  models you've already pulled.
 
 `group_summary_method` (under `chunking`, for the per-section-group takeaway
-summaries) supports the same four values.
+summaries) supports the same five values.
 
 **The overall summary is built from the section-group takeaway summaries, not
 the raw transcript, whenever sections exist** (i.e. `chunking.enabled: true`

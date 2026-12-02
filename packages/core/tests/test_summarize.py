@@ -1,16 +1,21 @@
-"""Unit tests for the Ollama-backed summarizer and the shared JSON-parsing /
-fallback machinery. No real Ollama server is required -- ``requests`` is mocked."""
+"""Unit tests for the Ollama- and Claude-backed summarizers and the shared
+JSON-parsing / fallback machinery. No real Ollama server or Anthropic API is
+required -- ``requests`` and the Anthropic client are mocked."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from v2d_core.summarize import (
+    DEFAULT_CLAUDE_MODEL,
     MIN_SENTENCES_FOR_SUMMARY,
+    ClaudeSummarizer,
     FallbackSummarizer,
     LocalTextRankSummarizer,
     OllamaSummarizer,
+    OpenAISummarizer,
     _parse_llm_json,
     get_summarizer,
     list_ollama_models,
@@ -137,3 +142,115 @@ def test_min_sentences_guard_still_applies_to_local():
     result = LocalTextRankSummarizer().summarize("Only one short sentence here.")
     assert result == {"summary": "", "key_points": []}
     assert MIN_SENTENCES_FOR_SUMMARY == 4
+
+
+# ---- Claude ------------------------------------------------------------------
+
+def _claude_message(text: str = "", stop_reason: str = "end_turn", category=None):
+    """A stand-in for the SDK's final message: a (blank) thinking block, then
+    the text block structured outputs put the JSON in."""
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        stop_details=SimpleNamespace(category=category) if stop_reason == "refusal" else None,
+        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
+    )
+
+
+def _fake_claude_client(message):
+    """Client whose ``beta.messages.stream(**kw)`` context manager yields a
+    stream with ``get_final_message() -> message``; records the kwargs."""
+    client = MagicMock()
+    stream = MagicMock()
+    stream.get_final_message.return_value = message
+    client.beta.messages.stream.return_value.__enter__.return_value = stream
+    return client
+
+
+def _claude(model=DEFAULT_CLAUDE_MODEL, message=None):
+    summarizer = ClaudeSummarizer(api_key="sk-test", model=model)
+    summarizer._client = _fake_claude_client(message or _claude_message(
+        '{"summary": "Budget discussed.", "key_points": ["Q3 budget approved"]}'))
+    return summarizer
+
+
+def test_claude_summarizer_success_and_request_shape():
+    summarizer = _claude()
+    result = summarizer.summarize(LONG_TEXT, style="action_items", max_key_points=6)
+    assert result == {"summary": "Budget discussed.", "key_points": ["Q3 budget approved"]}
+
+    kw = summarizer._client.beta.messages.stream.call_args.kwargs
+    assert kw["model"] == "claude-opus-5-5"
+    # structured output enforces the {"summary", "key_points"} shape
+    fmt = kw["output_config"]["format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["schema"]["required"] == ["summary", "key_points"]
+    assert kw["output_config"]["effort"] == "medium"
+    # Opus 5.5 gets the server-side refusal fallback
+    assert kw["fallbacks"] == "default"
+    assert kw["betas"] == ["server-side-fallback-2026-07-01"]
+    assert "up to 6 items" in kw["messages"][0]["content"]
+
+
+def test_claude_summarizer_sends_whole_text_no_60k_cap():
+    long_text = " ".join(f"Sentence {i} talks about the roadmap in detail." for i in range(3000))
+    assert len(long_text) > 60000
+    summarizer = _claude()
+    summarizer.summarize(long_text)
+    prompt = summarizer._client.beta.messages.stream.call_args.kwargs["messages"][0]["content"]
+    assert long_text in prompt
+
+
+def test_claude_haiku_gets_no_server_fallback_param():
+    summarizer = _claude(model="claude-haiku-5-5")
+    summarizer.summarize(LONG_TEXT)
+    kw = summarizer._client.beta.messages.stream.call_args.kwargs
+    assert "fallbacks" not in kw and "betas" not in kw
+
+
+def test_claude_summarizer_short_text_skips_api_call():
+    summarizer = _claude()
+    assert summarizer.summarize("Too short. Only two.") == {"summary": "", "key_points": []}
+    summarizer._client.beta.messages.stream.assert_not_called()
+
+
+@pytest.mark.parametrize("message, match", [
+    (_claude_message(stop_reason="refusal", category="cyber"), "declined.*cyber"),
+    (_claude_message('{"summary": "trunc', stop_reason="max_tokens"), "ran out of tokens"),
+    (_claude_message(""), "no text"),
+])
+def test_claude_summarizer_raises_on_unusable_response(message, match):
+    with pytest.raises(RuntimeError, match=match):
+        _claude(message=message).summarize(LONG_TEXT)
+
+
+def test_claude_refusal_falls_back_to_local():
+    claude = _claude(message=_claude_message(stop_reason="refusal", category="general_harms"))
+    result = FallbackSummarizer(claude, LocalTextRankSummarizer(), label="Claude").summarize(LONG_TEXT)
+    assert result["summary"]  # the local extractive summary, not a crash
+
+
+def test_get_summarizer_claude_is_always_wrapped_in_fallback(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    summarizer = get_summarizer("claude", claude_model="claude-sonnet-5-5")
+    assert isinstance(summarizer, FallbackSummarizer)
+    assert isinstance(summarizer._primary, ClaudeSummarizer)
+    assert summarizer._primary.model == "claude-sonnet-5-5"
+
+
+def test_get_summarizer_auto_prefers_claude_then_openai_then_local(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    assert isinstance(get_summarizer("auto")._primary, ClaudeSummarizer)
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert isinstance(get_summarizer("auto")._primary, OpenAISummarizer)
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert isinstance(get_summarizer("auto"), LocalTextRankSummarizer)
+
+
+def test_get_summarizer_explicit_anthropic_key_wins_over_env(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    summarizer = get_summarizer("auto", anthropic_api_key="sk-explicit")
+    assert isinstance(summarizer._primary, ClaudeSummarizer)
+    assert summarizer._primary.api_key == "sk-explicit"

@@ -92,9 +92,10 @@ transcription:
 summarization:
   enabled: true
 
-  # Method: "auto" (use OpenAI if a key is available, else local) | "local" |
-  # "openai" | "ollama" (a local LLM via Ollama -- no API key, no internet, but
-  # genuinely synthesizes rather than just picking existing sentences)
+  # Method: "auto" (Claude if ANTHROPIC_API_KEY is set, else OpenAI if
+  # OPENAI_API_KEY is set, else local) | "local" | "openai" | "claude" |
+  # "ollama" (a local LLM via Ollama -- no API key, no internet, but genuinely
+  # synthesizes rather than just picking existing sentences)
   method: "auto"
 
   # Local mode: TextRank-style extractive summarization (no internet/API needed).
@@ -103,9 +104,17 @@ summarization:
   max_summary_sentences: 5
   max_key_points: 8
 
-  # OpenAI mode (best quality, needs API key + internet)
+  # OpenAI mode (needs API key + internet)
   openai_model: "gpt-4o-mini"
   api_key_env: "OPENAI_API_KEY"
+
+  # Claude mode (Anthropic API; needs an API key from console.anthropic.com +
+  # internet -- a claude.ai chat subscription doesn't include API access).
+  # Sends the whole transcript (no 60K-character cap) and gets the JSON shape
+  # enforced by the API. Any failure, including a missing key, falls back to
+  # local for that call. Cheaper alternatives: "claude-sonnet-5-5", "claude-haiku-5-5".
+  claude_model: "claude-opus-5-5"
+  anthropic_api_key_env: "ANTHROPIC_API_KEY"
 
   # Ollama mode: install from https://ollama.com, run it, then
   # `ollama pull qwen2.5:3b` (~2GB; a good balance of quality/speed on a
@@ -151,13 +160,15 @@ chunking:
   summary_group_size: 6          # combine up to this many sections per summary
   max_summary_group_seconds: 180 # ...or this many seconds, whichever comes first
 
-  # Method for these group-level summaries: "local" | "openai" | "ollama" | "auto".
+  # Method for these group-level summaries: "local" | "openai" | "claude" |
+  # "ollama" | "auto".
   # "local" (default) is fast/free with no API calls or model, using extractive
   # TextRank -- good since a video can have many groups, but can only select
   # existing sentences, not write new ones. "ollama" genuinely synthesizes
   # action items with a local LLM (uses summarization.ollama_model/ollama_host
   # above), no API key or internet needed but noticeably slower per group than
-  # "local". "openai"/"auto" for the best quality, needs an API key.
+  # "local". "claude"/"openai"/"auto" for the best quality, needs an API key
+  # (uses summarization.claude_model / openai_model above); one API call per group.
   group_summary_method: "local"
   group_max_summary_sentences: 3
   group_max_key_points: 6

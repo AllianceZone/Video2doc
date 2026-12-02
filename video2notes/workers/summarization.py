@@ -44,11 +44,13 @@ def process_summarization(self, video_id: str):
             # per-request llm_provider (VideoCreate/upload) overrides the server default
             llm_provider = cfg.get("llm_provider") or settings.llm_provider
             provider = get_summarizer(
-                llm_provider if llm_provider in ("openai", "ollama") else "local",
+                llm_provider if llm_provider in ("openai", "claude", "ollama") else "local",
                 api_key=settings.openai_api_key,
                 openai_model=settings.openai_model,
                 ollama_model=settings.ollama_model,
                 ollama_host=settings.ollama_host,
+                anthropic_api_key=settings.anthropic_api_key,
+                claude_model=settings.claude_model,
             )
 
             segment_rows = (db.query(TranscriptSegment)

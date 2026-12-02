@@ -19,6 +19,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY video2notes/ /app/
 
+# Keep /app importable for the whole process. `celery -A celery_app` puts the
+# cwd on sys.path only while importing celery_app itself; the
+# autodiscover_tasks(["workers"]) import runs later, at worker init, and fails
+# with "No module named 'workers'" without this. Placed after the pip layer so
+# changing it doesn't invalidate the dependency cache.
+ENV PYTHONPATH=/app
+
 EXPOSE 8000
 
 # Overridden by docker-compose for the worker service (celery -A celery_app worker)

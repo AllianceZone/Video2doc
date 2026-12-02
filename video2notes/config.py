@@ -49,9 +49,15 @@ class Settings(BaseSettings):
     local_storage_dir: str = "./local_storage"
 
     # --- LLM providers ---
-    llm_provider: str = "local"  # "local" | "openai" | "ollama"
+    llm_provider: str = "local"  # "local" | "openai" | "claude" | "ollama"
     openai_api_key: Optional[str] = None
     openai_model: str = "gpt-4o-mini"
+    # "claude" = Anthropic's Claude API, called from the worker. Unset key ->
+    # the SDK tries other Anthropic credentials, else each call falls back to
+    # "local". In Docker, put ANTHROPIC_API_KEY in video2notes/.env (bind-mounted
+    # into the containers and read by this Settings class).
+    anthropic_api_key: Optional[str] = None
+    claude_model: str = "claude-opus-5-5"
     # "ollama" = a local LLM served by Ollama (https://ollama.com), reachable from
     # wherever the worker process runs -- no API key, no internet. Falls back to
     # "local" automatically if unreachable.

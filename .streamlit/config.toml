@@ -8,3 +8,60 @@ maxMessageSize = 2200
 
 [browser]
 gatherUsageStats = false
+
+[client]
+# Hide the "Deploy" button (Streamlit Community Cloud) -- this is a local tool.
+toolbarMode = "minimal"
+
+# ---------------------------------------------------------------------------
+# Theme: the video2doc palette (deep teal-green accent, navy text) with Inter
+# body text and Manrope headings. Shared options live in [theme]; colors are
+# defined per mode so users can switch light/dark from the app's settings menu.
+# Font changes need a server restart; color changes apply on rerun.
+# ---------------------------------------------------------------------------
+[theme]
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Manrope:https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap"
+baseFontSize = 15
+# h1 = the page title; h3 = card titles ("Source", "Transcript", ...) -- kept
+# compact so the cards read as one form rather than separate pages.
+headingFontSizes = ["2.4rem", "1.6rem", "1.2rem", "1.05rem", "1rem", "0.9rem"]
+headingFontWeights = [800, 700, 700, 600, 600, 600]
+baseRadius = "10px"
+buttonRadius = "10px"
+showWidgetBorder = true
+showSidebarBorder = true
+linkUnderline = false
+
+[theme.light]
+primaryColor = "#2E6B5E"
+backgroundColor = "#FBFCFC"
+secondaryBackgroundColor = "#EEF3F1"
+codeBackgroundColor = "#EEF3F1"
+textColor = "#16233A"
+linkColor = "#2E6B5E"
+borderColor = "#DCE3E0"
+greenColor = "#2E6B5E"
+
+[theme.light.sidebar]
+backgroundColor = "#F2F6F4"
+secondaryBackgroundColor = "#E6EEEA"
+borderColor = "#DCE3E0"
+
+[theme.dark]
+# Balanced for two jobs: primary buttons render white text ON this color, and
+# selected segments / the active tab render this color as text on the dark
+# background. #33896F gives ~4.3:1 contrast for both.
+primaryColor = "#33896F"
+backgroundColor = "#0E1621"
+secondaryBackgroundColor = "#18232F"
+codeBackgroundColor = "#18232F"
+textColor = "#E6EDF0"
+linkColor = "#6CC2AE"
+borderColor = "#2A3744"
+greenColor = "#4FA58F"
+
+[theme.dark.sidebar]
+backgroundColor = "#0A111A"
+secondaryBackgroundColor = "#16212C"
+borderColor = "#22303C"

@@ -31,7 +31,7 @@ invented-sounding filler instead of a clean, faithful paragraph.
 | `audio.py` | extract the audio track; cut per-section clips |
 | `transcribe.py` | faster-whisper / OpenAI API / parse an external transcript; merge into sentences |
 | `sections.py` | group frames into topically-coherent sections; group sections for summaries |
-| `summarize.py` | `Summarizer` interface: local TextRank, OpenAI, a local LLM via Ollama, `auto` |
+| `summarize.py` | `Summarizer` interface: local TextRank, OpenAI, Claude (Anthropic API, structured outputs), a local LLM via Ollama, `auto` (Claude → OpenAI → local, by which key is set) |
 | `render/` | Word, PowerPoint, and `.srt/.txt/.json` transcript renderers. The PPTX renderer is self-contained: long content paginates onto extra slides instead of being truncated, and backchannel filler ("Right.", "Okay.") is dropped from the displayed transcript bullets (the Word doc keeps the complete verbatim transcript) |
 | `types.py` | `Segment`, `Section`, `Group`, `Notes` -- the interchange model, serialised as a project's `notes.json` |
 | `pipeline.py` | `RunContext`, `run_pipeline()` (with resume + progress events), `render_documents()` (renders an already-processed `Notes` on its own -- e.g. to regenerate after a hand-edited summary) |
@@ -43,8 +43,9 @@ invented-sounding filler instead of a clean, faithful paragraph.
 - **Function per stage, explicit arguments.** Config is threaded through as a
   `PipelineConfig`, never read from `os.environ` inside a stage.
 - **Never hard-fail on missing AI config.** `summarizer="auto"`, a missing
-  OpenAI key, an unreachable Ollama host, and `summarizer="ollama"` all degrade
-  to the local extractive summarizer rather than raising.
+  OpenAI or Anthropic key, an unreachable Ollama host, a Claude refusal, and
+  `summarizer="ollama"` / `"claude"` all degrade to the local extractive
+  summarizer rather than raising.
 - **Frame filenames encode timestamps** (`frame_HH-MM-SS.jpg`) and are the join
   key between frames and transcript segments.
 

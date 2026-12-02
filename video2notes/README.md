@@ -99,22 +99,31 @@ storage.
 
 ## Setup
 
-### Option A: Docker Compose (Postgres + Redis + MinIO + API + worker, all at once)
+### Option A: Docker Compose (Postgres + Redis + API + worker, all at once)
 
 ```bash
-cp .env.example .env   # defaults already match docker-compose.yml
-docker compose up --build
+docker compose up --build -d
+# First run only: create the tables (create_all runs automatically only for
+# SQLite, and there are no Alembic migrations yet -- see Known limitations)
+docker compose exec api python -c "from database import init_db; init_db()"
 ```
 
-API is at `http://localhost:8000` (docs at `/docs`). MinIO console at
-`http://localhost:9001` (minioadmin/minioadmin).
+API is at `http://localhost:8000` (docs at `/docs`).
+
+Storage is the **local filesystem**, not S3: MinIO stopped publishing its
+Docker images, so the compose file no longer includes it. `api` and `worker`
+both bind-mount `video2notes/` at `/app` and set
+`LOCAL_STORAGE_DIR=/app/local_storage`, so they share one host folder
+(`video2notes/local_storage/`) — that's how uploads, frames, clips and
+documents pass between stages. For real S3, set `S3_ENDPOINT_URL` /
+`S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` on both services.
 
 ### Option B: Local dev, zero external dependencies
 
 By default (no `.env`, or `DATABASE_URL`/`S3_*` left unset), the service runs
 against **SQLite** and the **local filesystem** (`./local_storage/`) with
 **synchronous, in-process task execution** if you set
-`CELERY_TASK_ALWAYS_EAGER=true` -- no Postgres, Redis, or MinIO needed at all.
+`CELERY_TASK_ALWAYS_EAGER=true` -- no Postgres, Redis, or S3 needed at all.
 
 ```bash
 python -m venv venv && source venv/bin/activate
@@ -129,8 +138,8 @@ uvicorn main:app --reload
 > line in `requirements.txt` resolves. The pipeline algorithms live in that
 > shared `v2d_core` package (`packages/core`), not in this directory.
 
-For real async processing without Docker: run Postgres/Redis/MinIO yourself
-(or `docker compose up postgres redis minio`), point `.env` at them, then run
+For real async processing without Docker: run Postgres/Redis yourself
+(or `docker compose up postgres redis`), point `.env` at them, then run
 the API and a worker as separate processes:
 
 ```bash
@@ -173,7 +182,11 @@ See `.env.example` for every setting (all have working defaults). Highlights:
 
 - `LLM_PROVIDER`: `local` (free, extractive, no API key), `openai` (needs
   `OPENAI_API_KEY`, genuinely synthesizes summaries/action items instead of
-  just selecting existing sentences), or `ollama` (the same genuine synthesis
+  just selecting existing sentences), `claude` (the same via Anthropic's Claude
+  API -- needs `ANTHROPIC_API_KEY` from console.anthropic.com, model
+  `CLAUDE_MODEL`, default `claude-opus-5-5`; sends the whole transcript and
+  falls back to `local` per call on any failure. With Docker Compose, put the
+  key in `video2notes/.env` -- the containers read it from the bind mount), or `ollama` (the same genuine synthesis
   via a local LLM -- no API key, no internet, but the worker's machine needs
   [Ollama](https://ollama.com) installed, running, and `OLLAMA_MODEL` pulled;
   default `qwen2.5:3b`, override `OLLAMA_HOST` if it's not on localhost. Falls

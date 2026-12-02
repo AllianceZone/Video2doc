@@ -1,10 +1,15 @@
-"""Summarization: a small ``Summarizer`` interface with four implementations.
+"""Summarization: a small ``Summarizer`` interface with five implementations.
 
   - ``LocalTextRankSummarizer`` -- TF-IDF + cosine + PageRank over sentences.
     No API key, no internet, no model download. Can only *select* existing
     sentences, so it tends to rank short filler ("Right.", "Okay.") highly on
     conversational transcripts.
   - ``OpenAISummarizer`` -- genuine synthesis / paraphrase via a hosted chat model.
+  - ``ClaudeSummarizer`` -- genuine synthesis via Anthropic's Claude API. Uses
+    structured outputs, so the ``{"summary", "key_points"}`` shape is enforced
+    by the API rather than merely requested in the prompt, and -- unlike the
+    other LLM backends -- sends the whole text instead of capping it at 60K
+    characters (Claude's context window is 1M tokens).
   - ``OllamaSummarizer`` -- genuine synthesis via a *local* LLM through Ollama
     (https://ollama.com) -- no API key, no internet, but needs Ollama installed,
     running, and the model pulled. Default model: ``qwen2.5:3b`` (~2GB, Ollama's
@@ -13,8 +18,8 @@
     acceptably on a CPU-only laptop; ``qwen2.5:1.5b`` trades quality for speed
     on weaker machines, ``qwen2.5:7b`` trades speed for quality with more RAM.
   - ``FallbackSummarizer`` -- wraps any of the above with a fallback (used for
-    ``"auto"`` and ``"ollama"``), so a transient failure on one group doesn't
-    sink the whole run.
+    ``"auto"``, ``"ollama"`` and ``"claude"``), so a transient failure on one
+    group doesn't sink the whole run.
 
 IMPORTANT: summarizing a tiny amount of text has nothing to compress -- every
 implementation returns an EMPTY summary below ``MIN_SENTENCES_FOR_SUMMARY``
@@ -41,6 +46,31 @@ MIN_SENTENCES_FOR_SUMMARY = 4
 
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
+
+DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+# Effort is Claude's thinking-depth / token-spend dial. Claude Opus 5.5 defaults
+# to "medium" anyway; it's set explicitly because Sonnet 5.5 defaults to "high",
+# and summarizing a transcript slice doesn't need deep reasoning.
+DEFAULT_CLAUDE_EFFORT = "medium"
+# Models that accept the server-side refusal fallback (``fallbacks: "default"``:
+# if a safety classifier declines, the API re-runs the request on a model
+# Anthropic picks for that refusal category, inside the same call). Claude
+# Haiku 5.5 has no server-side fallback and older models predate it -- for those
+# a refusal raises, and FallbackSummarizer degrades that one call to local.
+_SERVER_FALLBACK_MODEL_PREFIXES = ("claude-opus-5", "claude-sonnet-5-5", "claude-fable-5", "claude-mythos-5")
+_SERVER_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+# JSON schema for Claude's structured output -- the same shape _build_prompt
+# asks every LLM backend for in prose.
+_SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "key_points": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["summary", "key_points"],
+    "additionalProperties": False,
+}
 
 
 class SummaryResult(TypedDict):
@@ -74,8 +104,12 @@ _NO_MARKDOWN = (
 )
 
 
-def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_points: int) -> str:
-    """Shared prompt for every LLM-backed summarizer (OpenAI, Ollama, ...)."""
+def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_points: int,
+                  max_chars: Optional[int] = 60000) -> str:
+    """Shared prompt for every LLM-backed summarizer (OpenAI, Ollama, Claude).
+    ``max_chars`` caps the transcript for smaller-context models; ``None`` sends
+    it whole (Claude)."""
+    text = text[:max_chars]
     if style == "action_items":
         return (
             "You are extracting the substance from a slice of a meeting/video transcript -- "
@@ -87,7 +121,7 @@ def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_poi
             "problems raised, or learnings -- phrased as short standalone statements a reader could act "
             f"on. Skip filler, small talk, and restatements. It's fine to return fewer key_points, even "
             f"zero, if there genuinely aren't any. {_NO_MARKDOWN}\n\n"
-            f"Transcript slice:\n{text[:60000]}"
+            f"Transcript slice:\n{text}"
         )
     return (
         "You are summarizing a transcript for a written report. Respond with ONLY a JSON object "
@@ -95,7 +129,7 @@ def _build_prompt(text: str, style: str, max_summary_sentences: int, max_key_poi
         f"{{\"summary\": \"a concise {max_summary_sentences}-sentence paragraph\", "
         f"\"key_points\": [\"point 1\", ... up to {max_key_points} points]}}\n\n"
         f"{_NO_MARKDOWN}\n\n"
-        f"Transcript:\n{text[:60000]}"
+        f"Transcript:\n{text}"
     )
 
 
@@ -207,6 +241,71 @@ class OpenAISummarizer(Summarizer):
         return _parse_llm_json(response.choices[0].message.content)
 
 
+class ClaudeSummarizer(Summarizer):
+    """Genuine synthesis via Anthropic's Claude API (``anthropic`` SDK).
+
+    ``api_key=None`` lets the SDK resolve credentials itself -- the
+    ``ANTHROPIC_API_KEY`` env var, ``ANTHROPIC_AUTH_TOKEN``, or an
+    ``ant auth login`` profile -- so a missing env var doesn't by itself mean
+    there are no credentials. Every failure (no credentials, network, a refusal,
+    running out of tokens) raises; ``get_summarizer`` always wraps this in a
+    ``FallbackSummarizer`` so one failed call degrades to local instead of
+    sinking the run.
+
+    Streams the request (``get_final_message()`` collects it) so a long
+    transcript plus Claude's thinking can't run into an HTTP timeout.
+    """
+
+    def __init__(self, api_key: Optional[str] = None, model: str = DEFAULT_CLAUDE_MODEL,
+                 effort: str = DEFAULT_CLAUDE_EFFORT, max_tokens: int = 16000):
+        self.api_key = api_key or None
+        self.model = model
+        self.effort = effort
+        # Thinking tokens count against max_tokens, so leave generous headroom
+        # over the few hundred tokens of JSON the summary itself needs.
+        self.max_tokens = max_tokens
+        self._client = None
+
+    def _get_client(self):
+        if self._client is None:
+            import anthropic
+
+            self._client = anthropic.Anthropic(api_key=self.api_key) if self.api_key else anthropic.Anthropic()
+        return self._client
+
+    def summarize(self, text, style="narrative", max_summary_sentences=5, max_key_points=8):
+        # Same guard as the local summarizer (see module docstring): too little
+        # text to compress -- return empty rather than pay for a restatement.
+        if len(split_sentences(text)) < MIN_SENTENCES_FOR_SUMMARY:
+            return dict(_EMPTY)
+
+        request = dict(
+            model=self.model,
+            max_tokens=self.max_tokens,
+            output_config={
+                "effort": self.effort,
+                "format": {"type": "json_schema", "schema": _SUMMARY_SCHEMA},
+            },
+            messages=[{"role": "user", "content": _build_prompt(
+                text, style, max_summary_sentences, max_key_points, max_chars=None)}],
+        )
+        if self.model.startswith(_SERVER_FALLBACK_MODEL_PREFIXES):
+            request.update(betas=[_SERVER_FALLBACK_BETA], fallbacks="default")
+
+        with self._get_client().beta.messages.stream(**request) as stream:
+            message = stream.get_final_message()
+
+        if message.stop_reason == "refusal":
+            category = getattr(message.stop_details, "category", None)
+            raise RuntimeError(f"Claude declined to summarize this text (refusal category: {category})")
+        if message.stop_reason == "max_tokens":
+            raise RuntimeError(f"Claude ran out of tokens (max_tokens={self.max_tokens}) before finishing")
+        raw = next((block.text for block in message.content if block.type == "text"), "")
+        if not raw.strip():
+            raise RuntimeError(f"Claude returned no text (model={self.model!r})")
+        return _parse_llm_json(raw)
+
+
 class OllamaSummarizer(Summarizer):
     """Genuine synthesis via a local LLM served by Ollama (https://ollama.com) --
     no API key, no internet, but Ollama must be installed, running (``ollama
@@ -299,13 +398,22 @@ def list_ollama_models(host: str = DEFAULT_OLLAMA_HOST, timeout: float = 2.0) ->
 def get_summarizer(method: str = "auto", *, api_key: Optional[str] = None,
                    api_key_env: str = "OPENAI_API_KEY", openai_model: str = "gpt-4o-mini",
                    ollama_model: str = DEFAULT_OLLAMA_MODEL,
-                   ollama_host: str = DEFAULT_OLLAMA_HOST) -> Summarizer:
-    """Pick a summarizer. ``"openai"`` requires a key; ``"ollama"`` degrades to
-    local per-call if Ollama isn't reachable; ``"auto"`` uses OpenAI when a key
-    is present and otherwise (or on error) degrades to local. An explicit
-    ``api_key`` wins over the ``api_key_env`` environment variable."""
+                   ollama_host: str = DEFAULT_OLLAMA_HOST,
+                   anthropic_api_key: Optional[str] = None,
+                   anthropic_api_key_env: str = "ANTHROPIC_API_KEY",
+                   claude_model: str = DEFAULT_CLAUDE_MODEL) -> Summarizer:
+    """Pick a summarizer. ``"openai"`` requires a key; ``"ollama"`` and
+    ``"claude"`` degrade to local per-call on any failure; ``"auto"`` uses
+    Claude when an Anthropic key is present, else OpenAI when an OpenAI key is
+    present, else local (and degrades to local per-call on error). An explicit
+    ``api_key`` / ``anthropic_api_key`` wins over its ``*_env`` variable."""
     local = LocalTextRankSummarizer()
     api_key = api_key or os.environ.get(api_key_env, "")
+    anthropic_api_key = anthropic_api_key or os.environ.get(anthropic_api_key_env, "")
+
+    def claude() -> Summarizer:
+        return FallbackSummarizer(
+            ClaudeSummarizer(api_key=anthropic_api_key or None, model=claude_model), local, label="Claude")
 
     if method == "local":
         return local
@@ -316,7 +424,16 @@ def get_summarizer(method: str = "auto", *, api_key: Optional[str] = None,
         return OpenAISummarizer(api_key=api_key, model=openai_model)
     if method == "ollama":
         return FallbackSummarizer(OllamaSummarizer(model=ollama_model, host=ollama_host), local, label="Ollama")
+    if method == "claude":
+        if not anthropic_api_key:
+            # Not fatal: the SDK also reads ANTHROPIC_AUTH_TOKEN and `ant auth
+            # login` profiles. If none exist, each call falls back to local.
+            logger.info(f"summarization method=claude and {anthropic_api_key_env} is unset; relying on "
+                        "other Anthropic credentials if present, else falling back to local.")
+        return claude()
     # auto
+    if anthropic_api_key:
+        return claude()
     if api_key:
         return FallbackSummarizer(OpenAISummarizer(api_key=api_key, model=openai_model), local, label="OpenAI")
     return local

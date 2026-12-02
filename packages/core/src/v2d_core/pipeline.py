@@ -217,7 +217,8 @@ def run_pipeline(ctx: RunContext) -> Notes:
 
         group_summarizer = get_summarizer(
             sec_cfg.group_summary_method, api_key_env=sm.api_key_env, openai_model=sm.openai_model,
-            ollama_model=sm.ollama_model, ollama_host=sm.ollama_host)
+            ollama_model=sm.ollama_model, ollama_host=sm.ollama_host,
+            anthropic_api_key_env=sm.anthropic_api_key_env, claude_model=sm.claude_model)
         for g in groups:
             gr = {"summary": "", "key_points": []}
             if sm.enabled:
@@ -248,7 +249,9 @@ def run_pipeline(ctx: RunContext) -> Notes:
     if sm.enabled:
         ctx.emit("summarize", "running")
         summarizer = get_summarizer(sm.method, api_key_env=sm.api_key_env, openai_model=sm.openai_model,
-                                    ollama_model=sm.ollama_model, ollama_host=sm.ollama_host)
+                                    ollama_model=sm.ollama_model, ollama_host=sm.ollama_host,
+                                    anthropic_api_key_env=sm.anthropic_api_key_env,
+                                    claude_model=sm.claude_model)
         source_text = "\n\n".join(group_summary_texts) if group_summary_texts else full_text(merged)
         overall = summarizer.summarize(
             source_text, style="narrative",
